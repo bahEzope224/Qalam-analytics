@@ -8,7 +8,7 @@ Chaque site possède une propriété GA4 associée et un statut de santé.
 import enum
 from datetime import datetime
 
-from sqlalchemy import String, Integer, Enum, DateTime, func, Boolean
+from sqlalchemy import String, Integer, Enum, DateTime, func, Boolean, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base_class import Base
@@ -43,10 +43,18 @@ class Site(Base):
         last_synced_at     : Horodatage de la dernière synchronisation GA4.
         created_at         : Horodatage de création de l'enregistrement.
         updated_at         : Horodatage de la dernière modification.
+        client_id          : Client propriétaire (nullable — pivot multi-clients,
+                              cahier des charges technique V4). NULL pour les sites
+                              historiques tant qu'un admin ne leur assigne pas de client.
+        google_account_id  : Compte Google (GA4) autorisant l'accès à ce site
+                              (nullable, tant que la connexion OAuth n'a pas
+                              été faite pour le client propriétaire).
 
     Relationships:
         metrics_snapshots  : Historique journalier des métriques (1→N).
         page_metrics       : Top pages associées (1→N).
+        client             : Client propriétaire (N→1, optionnel).
+        google_account     : Compte Google autorisant ce site (N→1, optionnel).
     """
 
     __tablename__ = "sites"
@@ -80,6 +88,16 @@ class Site(Base):
         DateTime(timezone=True), nullable=True
     )
 
+    # Pivot multi-clients (cahier des charges technique V4) — nullable pour
+    # ne pas casser les sites existants tant qu'ils ne sont pas rattachés
+    # manuellement à un client par un admin.
+    client_id: Mapped[int | None] = mapped_column(
+        ForeignKey("clients.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    google_account_id: Mapped[int | None] = mapped_column(
+        ForeignKey("google_accounts.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -96,6 +114,12 @@ class Site(Base):
     )
     page_metrics: Mapped[list["PageMetrics"]] = relationship(  # noqa: F821
         "PageMetrics", back_populates="site", cascade="all, delete-orphan"
+    )
+    client: Mapped["Client | None"] = relationship(  # noqa: F821
+        "Client", back_populates="sites"
+    )
+    google_account: Mapped["GoogleAccount | None"] = relationship(  # noqa: F821
+        "GoogleAccount", back_populates="sites"
     )
 
     def __repr__(self) -> str:
