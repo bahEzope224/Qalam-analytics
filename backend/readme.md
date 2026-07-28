@@ -1,19 +1,22 @@
 # Qalam Analytics — Backend
 
-Plateforme d'analytics interne pour QALAM SOFTWARE, centralisant les données Google Analytics 4 (GA4) de 7 sites vitrines de l'entreprise.
+Outil de gestion multi-clients pour l'agence QALAM SOFTWARE. Initialement conçu comme un dashboard interne, le projet a pivoté (V4) pour centraliser les données de trafic (GA4) et d'hébergement (GoDaddy, Hostinger) de multiples clients de l'agence.
 
 Ce document sert de point d'entrée pour tout développeur rejoignant le projet.
 
 ---
 
-## 1. Contexte du projet
+## 1. Contexte du projet (Pivot V4)
 
-- **Objectif** : offrir une vue consolidée de la performance de 7 sites web, sans dépendre d'un outil BI du marché (Power BI, BigQuery).
-- **Source de données unique** : Google Analytics 4 (GA4 Data API). Aucune donnée de vente n'est intégrée.
-- **Sites couverts** : Certiskool.fr, Pedagobridge, Wyn.ma, Feastnfood.com, Antsnetworking.com, Mysharyspace.com, Qalam-software.fr.
-- **MVP fonctionnel** : une vue d'ensemble des 7 sites (trafic, tendance, signal de santé, sélecteur de période 7/30/90 jours, classement par performance).
-- **Stretch goals** (non garantis) : vue détaillée par site, page de configuration technique (clés API GA4, gestion des sites).
-- **Hors scope confirmé** : gestion de comptes/rôles différenciés, alertes automatiques, export PDF automatisé. *(Authentification simple en attente de validation — voir section 8.)*
+- **Objectif** : Offrir une plateforme centralisée permettant de gérer les clients de l'agence, leurs sites web, et leurs données d'analytics et d'hébergement.
+- **Sources de données** : 
+  - Google Analytics 4 (OAuth par client).
+  - Fournisseurs d'hébergement/noms de domaine (GoDaddy, Hostinger via tokens d'API).
+- **Périmètre** : 
+  - Création et gestion de comptes Clients.
+  - Chaque client peut avoir plusieurs sites et connecter ses propres comptes Google (GA4) et d'hébergement.
+  - Vue d'ensemble du trafic, tendances, santé des sites, ainsi que le statut des noms de domaine (renouvellements).
+- **Hors scope actuel** : Gestion de rôles/permissions différenciées (uniquement un compte administrateur unique), intégration automatisée Nindohost.
 
 ---
 
@@ -62,14 +65,15 @@ backend/
 │   │       │   ├── overview.py  # Endpoints vue d'ensemble
 │   │       │   └── sites.py     # Endpoints détail par site
 │   │       └── dependencies.py  # Dépendances communes (dont get_current_user)
-│   ├── models/                  # Modèles SQLAlchemy
+│   ├── models/                  # Modèles SQLAlchemy (Client, Site, Domain, GoogleAccount...)
 │   ├── schemas/                 # Schémas Pydantic (validation entrée/sortie API)
 │   ├── services/
-│   │   ├── ga4_client.py        # Client d'appel à l'API GA4
+│   │   ├── ga4_client.py        # Client d'appel à l'API GA4 (via OAuth)
 │   │   └── aggregation.py       # Logique de calcul des indicateurs
 │   ├── db/
 │   │   ├── session.py           # Connexion PostgreSQL
-│   │   └── base.py
+│   │   ├── base.py
+│   │   └── base_class.py        # Déclaration DeclarativeBase
 │   └── tasks/
 │       └── ingestion.py         # Jobs planifiés de récupération GA4
 ├── tests/
@@ -124,34 +128,29 @@ L'API est ensuite accessible sur `http://localhost:8000`, avec la documentation 
 
 ## 7. Modèle de données (aperçu)
 
-- `sites` — référentiel des 7 sites suivis (nom, identifiant de propriété GA4).
-- `raw_traffic` — données brutes remontées depuis GA4 (par site, par jour).
-- `agg_site_metrics` — indicateurs agrégés par site et par période (trafic, tendance, taux de rebond).
-
-Le schéma est pensé pour être **multi-sites dès le départ** : aucune requête ni logique métier ne doit supposer un nombre fixe de sites (éviter de coder en dur "7 sites" dans la logique — passer par la table `sites`).
+Le modèle a été étendu pour le pivot multi-clients (Cahier des charges V4) :
+- `clients` — Gère les différents clients de l'agence.
+- `sites` — Sites web associés à un client (nom, URL, identifiant GA4).
+- `google_accounts` — Connexions OAuth GA4 (par client, avec tokens chiffrés).
+- `hosting_accounts` — Connexions aux hébergeurs (GoDaddy, Hostinger) avec tokens API chiffrés.
+- `domains` — Noms de domaine liés aux comptes d'hébergement.
+- `metrics_snapshots` & `page_metrics` — Historiques et statistiques de trafic récupérés via GA4.
 
 ---
 
 ## 8. Sécurité
 
-### 8.1 Authentification (état actuel)
+### 8.1 Authentification et Coffre-fort de tokens
 
-L'authentification complète n'a pas été validée par le tuteur de stage au moment de l'écriture de ce document. Pour ne pas bloquer le développement, l'architecture est préparée pour l'accueillir sans refactoring majeur :
+Un compte administrateur unique gère la plateforme (l'authentification simple a été validée par Ayoub). 
+Le stub `Depends(get_current_user)` déjà en place doit être complété avec une vérification réelle (JWT ou session).
 
-```python
-from fastapi import Depends
-
-async def get_current_user():
-    # Stub actuel : accès libre. Toute la logique d'authentification
-    # (vérification JWT/session) sera ajoutée ici sans toucher aux routes.
-    return {"authenticated": False}
-
-@router.get("/api/sites/overview")
-async def get_overview(user=Depends(get_current_user)):
-    ...
-```
-
-Toute nouvelle route doit systématiquement passer par cette dépendance, même si elle ne fait rien pour l'instant, pour que l'activation future de l'authentification soit centralisée.
+**Coffre-fort d'identifiants (sensible)** :
+- La plateforme stocke des accès à des comptes tiers (OAuth Google, tokens GoDaddy/Hostinger).
+- **Chiffrement au repos obligatoire** : tous les tokens et identifiants doivent être chiffrés (via le module `app.core.crypto` avec une clé secrète stockée hors du code).
+- **Jamais de logs** contenant un token, même en debug.
+- **Révocation possible** : chaque connexion (Google ou manuelle) doit pouvoir être désactivée/supprimée depuis l'interface admin.
+- **Principe du moindre privilège** : pour Google, exiger uniquement les accès en lecture seule à GA4.
 
 ### 8.2 Bonnes pratiques à respecter
 
@@ -189,16 +188,26 @@ Le projet démarre avec un périmètre restreint (7 sites, pas de gros volume), 
 
 ---
 
-## 11. Roadmap indicative
+## 11. Roadmap indicative (MoSCoW V4)
 
-| Fonctionnalité | Statut |
-|---|---|
-| Vue d'ensemble (MVP) | Priorité 1 |
-| Vue détaillée par site | Stretch goal |
-| Page de configuration technique (GA4, sites) | Probablement nécessaire, à confirmer |
-| Authentification simple | En attente de validation par le tuteur |
-| Reporting / export | Hors scope actuel — exploratoire uniquement |
-| Gestion de comptes/rôles | Hors scope confirmé |
+**Must have :**
+- Authentification admin (login simple).
+- Modèle `Client` avec CRUD (créer/lister/modifier un client).
+- Association de sites existants à un client.
+- Connexion GA4 par client via OAuth Google.
+- Vue d'ensemble adaptée : filtrable/groupée par client.
+
+**Should have (si le temps le permet) :**
+- Section domaines avec connexion de comptes GoDaddy/Hostinger via formulaire sécurisé.
+- Liste des noms de domaine par client avec statut et date d'expiration (lecture seule).
+
+**Could have :**
+- Actions de gestion sur les domaines (renouvellement, changement de DNS).
+
+**Won't have (pour cette version) :**
+- Connexion "en un clic" (OAuth) pour GoDaddy/Hostinger (techniquement non disponible).
+- Gestion de rôles/permissions différenciées.
+- Intégration Nindohost automatisée (aucune API publique documentée).
 
 ---
 
