@@ -8,11 +8,13 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import Sidebar from './components/layout/Sidebar';
-import Dashboard  from './pages/Dashboard';
-import Overview   from './pages/Overview';
-import SiteDetail from './pages/SiteDetail';
-import Reports    from './pages/Reports';
-import Settings   from './pages/Settings';
+import Dashboard     from './pages/Dashboard';
+import Overview      from './pages/Overview';
+import SiteDetail    from './pages/SiteDetail';
+import Reports       from './pages/Reports';
+import Settings      from './pages/Settings';
+import ClientsList   from './pages/ClientsList';
+import ClientDetail  from './pages/ClientDetail';
 import './styles/tokens.css';
 
 // Styles globaux inline (reset minimal + animation pulse)
@@ -49,11 +51,13 @@ export default function App() {
           minHeight: '100vh',
         }}>
           <Routes>
-            <Route path="/"              element={<Dashboard />}  />
-            <Route path="/sites/:id"     element={<SiteDetail />} />
-            <Route path="/sites"         element={<Overview />}   />
-            <Route path="/rapports"      element={<Reports />}    />
-            <Route path="/parametres"    element={<Settings />}   />
+            <Route path="/"              element={<Dashboard />}     />
+            <Route path="/sites/:id"     element={<SiteDetail />}    />
+            <Route path="/sites"         element={<Overview />}      />
+            <Route path="/clients/:id"   element={<ClientDetail />}  />
+            <Route path="/clients"       element={<ClientsList />}   />
+            <Route path="/rapports"      element={<Reports />}       />
+            <Route path="/parametres"    element={<Settings />}      />
           </Routes>
         </div>
       </div>
