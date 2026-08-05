@@ -41,7 +41,10 @@ class SiteCreate(SiteBase):
     Utilisé sur : POST /api/v1/sites/
     Correspond au bouton '+ Ajouter un site' (screen_2 et screen_3).
     """
-    pass
+    client_id: int | None = Field(
+        None, description="ID du client propriétaire auquel rattacher le site (optionnel)."
+    )
+
 
 
 class SiteUpdate(BaseModel):
@@ -54,6 +57,9 @@ class SiteUpdate(BaseModel):
     url: str | None = None
     ga4_property_id: str | None = None
     is_active: bool | None = None
+    client_id: int | None = Field(
+        None, description="ID du client propriétaire (passer null ou un ID pour réassigner)."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -77,6 +83,7 @@ class SiteSchema(BaseModel):
     status: SiteStatus
     health_score: int = Field(..., ge=0, le=100, description="Score de santé (0–100).")
     is_active: bool
+    client_id: int | None = Field(None, description="ID du client propriétaire (si rattaché).")
     last_synced_at: datetime | None
     created_at: datetime
 

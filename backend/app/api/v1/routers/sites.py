@@ -67,6 +67,10 @@ async def list_sites(
         alias="status",
         description="Filtrer par statut (healthy, warning, offline, error).",
     ),
+    client_id: int | None = Query(
+        default=None,
+        description="Filtrer les sites par ID de client propriétaire.",
+    ),
     search: str | None = Query(
         default=None,
         description="Recherche sur le nom ou l'URL du site.",
@@ -85,6 +89,8 @@ async def list_sites(
 
     if status_filter:
         query = query.where(Site.status == status_filter)
+    if client_id is not None:
+        query = query.where(Site.client_id == client_id)
     if search:
         query = query.where(
             Site.name.ilike(f"%{search}%") | Site.url.ilike(f"%{search}%")
@@ -111,6 +117,7 @@ async def list_sites(
                 status=site.status,
                 health_score=site.health_score,
                 is_active=site.is_active,
+                client_id=site.client_id,
                 last_synced_at=site.last_synced_at,
                 created_at=site.created_at,
                 total_visits=m.total_visits if m else None,
@@ -252,11 +259,13 @@ async def create_site(
         name=payload.name,
         url=payload.url,
         ga4_property_id=payload.ga4_property_id,
+        client_id=payload.client_id,
         status=SiteStatus.healthy,
         health_score=100,
     )
     db.add(site)
-    await db.flush()   # récupère l'id sans commit définitif
+    await db.commit()
+    await db.refresh(site)
 
     return SiteSchema(
         id=site.id,
@@ -266,6 +275,7 @@ async def create_site(
         status=site.status,
         health_score=site.health_score,
         is_active=site.is_active,
+        client_id=site.client_id,
         last_synced_at=site.last_synced_at,
         created_at=site.created_at,
     )
@@ -296,6 +306,9 @@ async def update_site(
     for field, value in update_data.items():
         setattr(site, field, value)
 
+    await db.commit()
+    await db.refresh(site)
+
     return SiteSchema(
         id=site.id,
         name=site.name,
@@ -304,6 +317,7 @@ async def update_site(
         status=site.status,
         health_score=site.health_score,
         is_active=site.is_active,
+        client_id=site.client_id,
         last_synced_at=site.last_synced_at,
         created_at=site.created_at,
     )

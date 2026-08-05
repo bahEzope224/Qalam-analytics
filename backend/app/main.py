@@ -13,7 +13,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 
 from app.core.config import settings
-from app.api.v1.routers import auth, overview, sites, settings as settings_router, reports
+from app.api.v1.routers import auth, clients, overview, sites, settings as settings_router, reports
 
 
 # ---------------------------------------------------------------------------
@@ -109,6 +109,12 @@ app.include_router(
 )
 
 app.include_router(
+    clients.router,
+    prefix=f"{API_PREFIX}/clients",
+    tags=["Clients"],
+)
+
+app.include_router(
     overview.router,
     prefix=f"{API_PREFIX}/overview",
     tags=["Vue d'ensemble"],
@@ -146,6 +152,12 @@ app.include_router(
     settings_router.router,
     prefix="/api/settings",
     tags=["Paramètres (Compat)"],
+)
+
+app.include_router(
+    clients.router,
+    prefix="/api/clients",
+    tags=["Clients (Compat)"],
 )
 
 app.include_router(
