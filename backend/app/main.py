@@ -13,7 +13,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 
 from app.core.config import settings
-from app.api.v1.routers import overview, sites, settings as settings_router, reports
+from app.api.v1.routers import auth, overview, sites, settings as settings_router, reports
 
 
 # ---------------------------------------------------------------------------
@@ -100,6 +100,13 @@ async def internal_error_handler(request, exc):
 # ---------------------------------------------------------------------------
 
 API_PREFIX = f"/api/{settings.API_VERSION}"
+
+# Authentification — doit être enregistré en premier
+app.include_router(
+    auth.router,
+    prefix=f"{API_PREFIX}/auth",
+    tags=["Authentification"],
+)
 
 app.include_router(
     overview.router,
