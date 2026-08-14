@@ -10,22 +10,14 @@ Responsabilités :
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from jose import JWTError, jwt
-from passlib.context import CryptContext
 from fastapi import HTTPException, status
+from jose import JWTError, jwt
+import bcrypt
 
 from app.core.config import settings
 
-
 # ---------------------------------------------------------------------------
-# Contexte de hachage des mots de passe
-# ---------------------------------------------------------------------------
-
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-
-
-# ---------------------------------------------------------------------------
-# Hachage & vérification des mots de passe
+# Hachage & vérification des mots de passe (bcrypt direct)
 # ---------------------------------------------------------------------------
 
 def hash_password(plain_password: str) -> str:
@@ -37,13 +29,9 @@ def hash_password(plain_password: str) -> str:
 
     Returns:
         Le hash bcrypt du mot de passe.
-
-    Example:
-        >>> hashed = hash_password("MonMotDePasse123!")
-        >>> hashed.startswith("$2b$")
-        True
     """
-    return pwd_context.hash(plain_password)
+    salt = bcrypt.gensalt()
+    return bcrypt.hashpw(plain_password.encode("utf-8"), salt).decode("utf-8")
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
@@ -56,15 +44,14 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 
     Returns:
         True si le mot de passe correspond, False sinon.
-
-    Example:
-        >>> hashed = hash_password("secret")
-        >>> verify_password("secret", hashed)
-        True
-        >>> verify_password("mauvais", hashed)
-        False
     """
-    return pwd_context.verify(plain_password, hashed_password)
+    try:
+        return bcrypt.checkpw(
+            plain_password.encode("utf-8"),
+            hashed_password.encode("utf-8"),
+        )
+    except Exception:
+        return False
 
 
 # ---------------------------------------------------------------------------

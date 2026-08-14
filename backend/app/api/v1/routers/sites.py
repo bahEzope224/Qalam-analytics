@@ -79,12 +79,7 @@ async def list_sites(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> list[SiteSchema]:
-    """
-    Tableau 'Sites Gérés' (screen_3).
-
-    Colonnes retournées : site web, statut, visites totales (30j),
-    taux de rebond, session moyenne.
-    """
+   
     query = select(Site)
 
     if status_filter:
@@ -173,15 +168,7 @@ async def get_site_detail(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> SiteDetailMetrics:
-    """
-    Page de détail d'un site (screen_1).
-
-    Retourne :
-    - 3 cards KPI (visites, tendance, taux de rebond)
-    - Graphique 'Évolution du trafic'
-    - Widget 'Pages les plus visitées'
-    - Camembert 'Sources d'acquisition'
-    """
+    
     site = await _get_site_or_404(site_id, db)
 
     if site.status == SiteStatus.offline:
@@ -236,12 +223,7 @@ async def create_site(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_admin),
 ) -> SiteSchema:
-    """
-    Bouton '+ Ajouter un site' (screen_2 et screen_3).
 
-    Vérifie que la propriété GA4 n'est pas déjà enregistrée
-    avant de créer l'entrée en base.
-    """
     # Vérification unicité
     existing = await db.execute(
         select(Site).where(

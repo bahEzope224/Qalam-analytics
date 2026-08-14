@@ -36,11 +36,7 @@ class SiteBase(BaseModel):
 # ---------------------------------------------------------------------------
 
 class SiteCreate(SiteBase):
-    """
-    Payload pour créer un nouveau site.
-    Utilisé sur : POST /api/v1/sites/
-    Correspond au bouton '+ Ajouter un site' (screen_2 et screen_3).
-    """
+  
     client_id: int | None = Field(
         None, description="ID du client propriétaire auquel rattacher le site (optionnel)."
     )
@@ -48,11 +44,7 @@ class SiteCreate(SiteBase):
 
 
 class SiteUpdate(BaseModel):
-    """
-    Payload pour mettre à jour un site existant (PATCH partiel).
-    Utilisé sur : PATCH /api/v1/sites/{site_id}
-    Correspond au bouton 'Modifier' dans screen_2.
-    """
+   
     name: str | None = Field(None, min_length=1, max_length=255)
     url: str | None = None
     ga4_property_id: str | None = None
@@ -67,15 +59,7 @@ class SiteUpdate(BaseModel):
 # ---------------------------------------------------------------------------
 
 class SiteSchema(BaseModel):
-    """
-    Représentation publique d'un site – réponse standard.
-
-    Utilisé dans :
-    - screen_3 : ligne du tableau "Sites Gérés"
-      → name, status, total_visits, bounce_rate, avg_session_duration
-    - screen_2 : ligne du tableau "Sites suivis"
-      → name, ga4_property_id, status, last_synced_at
-    """
+    
     id: int
     name: str
     url: str
@@ -106,7 +90,8 @@ class SiteDashboardCard(BaseModel):
     """
     Card de tableau de bord par site – screen_4 'Vue d'ensemble des sites'.
 
-    Affiche : score de santé, visites totales, tendance vs période précédente.
+    Affiche : score de santé, visites totales, tendance vs période précédente,
+    et rattachement au client propriétaire.
     """
     id: int
     name: str
@@ -116,6 +101,22 @@ class SiteDashboardCard(BaseModel):
     trend_pct: float = Field(
         ..., description="Variation % vs la période précédente. Ex. +12.5 ou -4.1."
     )
+    client_id: int | None = Field(None, description="ID du client propriétaire.")
+    client_name: str | None = Field(None, description="Nom du client propriétaire.")
+
+    model_config = {"from_attributes": True}
+
+
+class ClientGroupedOverview(BaseModel):
+    """
+    Vue d'ensemble groupée par client.
+    Agrège les statistiques et la liste des sites pour chaque client.
+    """
+    client_id: int | None = Field(None, description="ID du client (null pour les sites sans client).")
+    client_name: str = Field(..., description="Nom du client propriétaire.")
+    sites_count: int = Field(..., description="Nombre total de sites pour ce client.")
+    total_visits: int = Field(..., description="Total des visites cumulées pour ce client.")
+    sites: list[SiteDashboardCard] = Field(default_factory=list, description="Liste des cards de sites du client.")
 
     model_config = {"from_attributes": True}
 
@@ -127,3 +128,4 @@ class SiteStatusUpdate(BaseModel):
     """
     status: SiteStatus
     health_score: int = Field(..., ge=0, le=100)
+

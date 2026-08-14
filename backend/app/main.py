@@ -13,6 +13,7 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 
 from app.core.config import settings
+import app.models  # noqa: F401 - Enregistre tous les modèles dans le registre SQLAlchemy
 from app.api.v1.routers import auth, clients, overview, sites, settings as settings_router, reports
 
 
@@ -79,11 +80,19 @@ if settings.ALLOWED_HOSTS and settings.ALLOWED_HOSTS != ["*"]:
 # Handlers d'erreurs globaux
 # ---------------------------------------------------------------------------
 
-@app.exception_handler(404)
-async def not_found_handler(request, exc):
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request, exc):
+    # Laisse passer les messages spécifiques des routes (ex: "Client introuvable")
+    if exc.status_code == 404 and exc.detail == "Not Found":
+        return JSONResponse(
+            status_code=404,
+            content={"detail": "Ressource introuvable.", "path": str(request.url)},
+        )
     return JSONResponse(
-        status_code=404,
-        content={"detail": "Ressource introuvable.", "path": str(request.url)},
+        status_code=exc.status_code,
+        content={"detail": exc.detail},
     )
 
 

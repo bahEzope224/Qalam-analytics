@@ -9,6 +9,7 @@ https://developers.google.com/analytics/devguides/reporting/data/v1
 """
 
 import logging
+from datetime import datetime, timezone
 from typing import Any
 
 from google.analytics.data_v1beta import BetaAnalyticsDataClient
@@ -20,7 +21,9 @@ from google.analytics.data_v1beta.types import (
     RunReportResponse,
     RunRealtimeReportRequest,
 )
+from google.auth.transport.requests import Request
 from google.oauth2 import service_account
+from google.oauth2.credentials import Credentials as OAuthCredentials
 
 from app.core.config import settings
 
@@ -68,12 +71,14 @@ class GA4Client:
     """
     Client d'appel à l'API Data GA4.
 
-    Utilise un compte de service Google pour l'authentification.
+    Prend en charge l'authentification par compte de service ou par OAuth 2.0 (par client).
     Une instance par propriété GA4 (un site).
 
     Args:
         property_id: Identifiant numérique de la propriété GA4
                      (ex. "258493021" ou "properties/258493021").
+        credentials: Objet credentials (OAuth ou ServiceAccount).
+        credentials_info: Dictionnaire JSON du compte de service.
         credentials_path: Chemin vers le fichier JSON du compte de service.
                           Défaut : valeur de ``settings.GA4_CREDENTIALS_PATH``.
 
@@ -86,6 +91,7 @@ class GA4Client:
     def __init__(
         self,
         property_id: str,
+        credentials: Any = None,
         credentials_info: dict | None = None,
         credentials_path: str | None = None,
     ) -> None:
@@ -95,18 +101,20 @@ class GA4Client:
         else:
             self.property_id = property_id
 
-        if credentials_info:
-            credentials = service_account.Credentials.from_service_account_info(
+        if credentials is not None:
+            self._credentials = credentials
+        elif credentials_info:
+            self._credentials = service_account.Credentials.from_service_account_info(
                 credentials_info,
                 scopes=["https://www.googleapis.com/auth/analytics.readonly"],
             )
         else:
             creds_path = credentials_path or settings.GA4_CREDENTIALS_PATH
-            credentials = service_account.Credentials.from_service_account_file(
+            self._credentials = service_account.Credentials.from_service_account_file(
                 creds_path,
                 scopes=["https://www.googleapis.com/auth/analytics.readonly"],
             )
-        self._client = BetaAnalyticsDataClient(credentials=credentials)
+        self._client = BetaAnalyticsDataClient(credentials=self._credentials)
 
     @classmethod
     async def create(cls, property_id: str, db: Any) -> "GA4Client":
@@ -131,6 +139,88 @@ class GA4Client:
                 logger.error(f"Impossible de décoder les credentials GA4 depuis la BDD : {e}")
 
         return cls(property_id=property_id, credentials_info=credentials_info)
+
+    @classmethod
+    async def create_for_site(cls, site: Any, db: Any) -> "GA4Client":
+        """
+        Instancie le client GA4 adapté pour un site spécifique :
+        1. Vérifie si le site possède un compte Google OAuth explicitement associé (`site.google_account_id`).
+        2. Sinon, vérifie si le Client propriétaire possède un compte Google OAuth actif (`site.client_id`).
+        3. Si un compte OAuth est trouvé, déchiffre les tokens, construit les credentials et rafraîchit si expiré.
+        4. En fallback, utilise le Service Account global (`create`).
+        """
+        from sqlalchemy import select
+        from app.models.google_account import GoogleAccount
+        from app.core.crypto import decrypt_value, encrypt_value
+
+        google_account: GoogleAccount | None = None
+
+        # 1. Vérification du compte Google lié au site
+        if getattr(site, "google_account_id", None):
+            res = await db.execute(
+                select(GoogleAccount).where(
+                    GoogleAccount.id == site.google_account_id,
+                    GoogleAccount.is_active == True,
+                )
+            )
+            google_account = res.scalar_one_or_none()
+
+        # 2. Vérification du compte Google lié au client propriétaire
+        if not google_account and getattr(site, "client_id", None):
+            res = await db.execute(
+                select(GoogleAccount).where(
+                    GoogleAccount.client_id == site.client_id,
+                    GoogleAccount.is_active == True,
+                )
+            )
+            google_account = res.scalars().first()
+
+        # 3. Utilisation des credentials OAuth si trouvés
+        if google_account:
+            try:
+                access_token = decrypt_value(google_account.access_token_encrypted)
+                refresh_token = decrypt_value(google_account.refresh_token_encrypted)
+
+                scopes = (
+                    google_account.scopes.split(",")
+                    if google_account.scopes
+                    else settings.GOOGLE_OAUTH_SCOPES
+                )
+
+                oauth_creds = OAuthCredentials(
+                    token=access_token,
+                    refresh_token=refresh_token,
+                    token_uri="https://oauth2.googleapis.com/token",
+                    client_id=settings.GOOGLE_CLIENT_ID,
+                    client_secret=settings.GOOGLE_CLIENT_SECRET,
+                    scopes=scopes,
+                )
+
+                # Rafraîchissement automatique si expiré
+                if oauth_creds.expired or not oauth_creds.valid:
+                    try:
+                        oauth_creds.refresh(Request())
+                        google_account.access_token_encrypted = encrypt_value(oauth_creds.token)
+                        google_account.last_refreshed_at = datetime.now(timezone.utc)
+                        await db.commit()
+                    except Exception as refresh_err:
+                        logger.warning(
+                            "Impossible de rafraîchir le token OAuth du compte Google %s: %s",
+                            google_account.id,
+                            refresh_err,
+                        )
+
+                return cls(property_id=site.ga4_property_id, credentials=oauth_creds)
+            except Exception as exc:
+                logger.error(
+                    "Erreur lors du chargement des credentials OAuth pour le site %s (client_id=%s): %s",
+                    site.name,
+                    site.client_id,
+                    exc,
+                )
+
+        # 4. Fallback sur le compte de service global
+        return await cls.create(property_id=site.ga4_property_id, db=db)
 
     # -----------------------------------------------------------------------
     # Méthode générique – run_report

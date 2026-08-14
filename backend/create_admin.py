@@ -15,6 +15,7 @@ il ne sera JAMAIS visible en clair dans la base.
 import asyncio
 import os
 import sys
+import bcrypt
 
 # Ajoute le répertoire courant au PYTHONPATH pour les imports relatifs
 sys.path.insert(0, os.path.dirname(__file__))
@@ -24,8 +25,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.core.config import settings
-from app.core.security import hash_password
 from app.models.user import User
+
+
+def _hash(plain_password: str) -> str:
+    """Hache le mot de passe avec bcrypt natif (sans passlib)."""
+    salt = bcrypt.gensalt()
+    return bcrypt.hashpw(plain_password.encode("utf-8"), salt).decode("utf-8")
 
 
 # ---------------------------------------------------------------------------
@@ -58,7 +64,7 @@ async def create_admin() -> None:
 
         if existing_user:
             # Mise à jour du mot de passe si l'admin existe déjà
-            existing_user.hashed_password = hash_password(ADMIN_PASSWORD)
+            existing_user.hashed_password = _hash(ADMIN_PASSWORD)
             existing_user.is_admin = True
             existing_user.is_active = True
             await db.commit()
@@ -68,7 +74,7 @@ async def create_admin() -> None:
             admin = User(
                 email=ADMIN_EMAIL,
                 full_name=ADMIN_FULLNAME,
-                hashed_password=hash_password(ADMIN_PASSWORD),
+                hashed_password=_hash(ADMIN_PASSWORD),
                 is_active=True,
                 is_admin=True,
             )

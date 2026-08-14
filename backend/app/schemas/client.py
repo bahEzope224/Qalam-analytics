@@ -61,3 +61,24 @@ class ClientDetailSchema(ClientSchema):
     sites: list[SiteSchema] = Field(default_factory=list, description="Liste des sites du client.")
 
     model_config = {"from_attributes": True}
+
+
+class GoogleAccountSchema(BaseModel):
+    """
+    Représentation publique d'un compte Google connecté pour un client.
+    Les tokens chiffrés ne sont JAMAIS exposés dans l'API.
+    """
+    id: int
+    client_id: int
+    google_email: str
+    is_active: bool
+    connected_at: datetime
+    last_refreshed_at: datetime | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class GoogleAuthUrlResponse(BaseModel):
+    """Réponse contenant l'URL de consentement Google OAuth."""
+    auth_url: str
+

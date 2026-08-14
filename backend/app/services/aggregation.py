@@ -127,9 +127,14 @@ class AggregationService:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
 
-    async def _get_client(self, ga4_property_id: str) -> GA4Client:
-        """Instancie un GA4Client pour la propriété donnée."""
-        return await GA4Client.create(property_id=ga4_property_id, db=self.db)
+    async def _get_client(self, target: Site | str) -> GA4Client:
+        """
+        Instancie un GA4Client pour le site ou la propriété donnée.
+        Si un objet Site est passé, résout l'authentification OAuth spécifique au client/site.
+        """
+        if isinstance(target, Site):
+            return await GA4Client.create_for_site(site=target, db=self.db)
+        return await GA4Client.create(property_id=target, db=self.db)
 
     # -----------------------------------------------------------------------
     # Détail d'un site – screen_1
@@ -154,7 +159,7 @@ class AggregationService:
         Returns:
             SiteDetailMetrics prêt à sérialiser.
         """
-        client = await self._get_client(site.ga4_property_id)
+        client = await self._get_client(site)
         start, end = _period_dates(period_days)
         prev_start, prev_end = _period_dates(period_days * 2)
 
@@ -236,7 +241,7 @@ class AggregationService:
                 continue
 
             try:
-                client = await self._get_client(site.ga4_property_id)
+                client = await self._get_client(site)
                 kpis = client.get_period_kpis(start, end)
                 results.append(SiteListMetrics(
                     site_id=site.id,
@@ -281,7 +286,7 @@ class AggregationService:
             if not site.is_active or site.status == SiteStatus.offline:
                 continue
             try:
-                client = await self._get_client(site.ga4_property_id)
+                client = await self._get_client(site)
                 kpis = client.get_period_kpis(start, end)
                 total_sessions += kpis["sessions"]
                 if kpis["sessions"] > 0:
@@ -334,7 +339,7 @@ class AggregationService:
             if not site.is_active:
                 continue
             try:
-                client = await self._get_client(site.ga4_property_id)
+                client = await self._get_client(site)
 
                 # Série temporelle
                 series = client.get_traffic_series(start, end)
@@ -385,7 +390,7 @@ class AggregationService:
         today = date.today()
         start = today.isoformat()
 
-        client = await self._get_client(site.ga4_property_id)
+        client = await self._get_client(site)
         kpis = client.get_period_kpis(start, start)
         sources = client.get_acquisition_sources(start, start)
 

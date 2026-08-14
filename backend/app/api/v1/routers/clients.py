@@ -10,6 +10,9 @@ POST   /api/v1/clients/{client_id}/sites/{site_id}   → Associer un site exista
 DELETE /api/v1/clients/{client_id}/sites/{site_id}   → Détacher un site du client
 """
 
+import urllib.parse
+from datetime import datetime, timezone
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,7 +24,10 @@ from app.api.v1.dependencies import (
     get_current_user,
     get_db,
 )
+from app.core.config import settings
+from app.core.crypto import encrypt_value
 from app.models.client import Client
+from app.models.google_account import GoogleAccount
 from app.models.site import Site
 from app.models.user import User
 from app.schemas.client import (
@@ -29,6 +35,8 @@ from app.schemas.client import (
     ClientDetailSchema,
     ClientSchema,
     ClientUpdate,
+    GoogleAccountSchema,
+    GoogleAuthUrlResponse,
 )
 from app.schemas.site import SiteSchema
 
@@ -350,3 +358,194 @@ async def dissociate_site_from_client(
 
     site.client_id = None
     await db.commit()
+
+
+# ---------------------------------------------------------------------------
+# Google OAuth par Client (GA4 Multi-Clients)
+# ---------------------------------------------------------------------------
+
+@router.get(
+    "/{client_id}/google/auth-url",
+    response_model=GoogleAuthUrlResponse,
+    summary="Générer l'URL de consentement Google OAuth pour un client",
+    description=(
+        "Génère l'URL de redirection Google OAuth 2.0 avec les scopes GA4 requis. "
+        "Le client_id est encapsulé dans le paramètre state pour lier le compte au retour."
+    ),
+)
+async def get_google_auth_url(
+    client_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_admin),
+) -> GoogleAuthUrlResponse:
+    """Génère l'URL de redirection vers l'écran de consentement Google OAuth."""
+    await _get_client_or_404(client_id, db)
+
+    if not settings.GOOGLE_CLIENT_ID:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="GOOGLE_CLIENT_ID non configuré dans le backend.",
+        )
+
+    params = {
+        "client_id": settings.GOOGLE_CLIENT_ID,
+        "redirect_uri": settings.GOOGLE_OAUTH_REDIRECT_URI,
+        "response_type": "code",
+        "scope": " ".join(settings.GOOGLE_OAUTH_SCOPES),
+        "access_type": "offline",
+        "prompt": "consent",
+        "state": str(client_id),
+    }
+    auth_url = f"https://accounts.google.com/o/oauth2/v2/auth?{urllib.parse.urlencode(params)}"
+    return GoogleAuthUrlResponse(auth_url=auth_url)
+
+
+@router.get(
+    "/google/callback",
+    summary="Callback Google OAuth",
+    description=(
+        "Reçoit le code d'autorisation Google OAuth, échange le code contre les tokens, "
+        "chiffre les identifiants avec Fernet et enregistre le compte Google pour le client ciblé."
+    ),
+)
+async def google_oauth_callback(
+    code: str = Query(..., description="Code d'autorisation retourné par Google."),
+    state: str = Query(..., description="ID du client cible encapsulé dans le state."),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Callback OAuth Google : échange de tokens et chiffrement au repos."""
+    try:
+        client_id = int(state)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Paramètre state invalide (doit correspondre à l'ID client).",
+        )
+
+    client = await _get_client_or_404(client_id, db)
+
+    # 1. Échange du code contre les tokens
+    async with httpx.AsyncClient() as http_client:
+        token_resp = await http_client.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "code": code,
+                "client_id": settings.GOOGLE_CLIENT_ID,
+                "client_secret": settings.GOOGLE_CLIENT_SECRET,
+                "redirect_uri": settings.GOOGLE_OAUTH_REDIRECT_URI,
+                "grant_type": "authorization_code",
+            },
+        )
+        if token_resp.status_code != 200:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Erreur d'échange de token Google: {token_resp.text}",
+            )
+
+        token_data = token_resp.json()
+        access_token = token_data.get("access_token")
+        refresh_token = token_data.get("refresh_token")
+
+        if not access_token:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Aucun access_token reçu de Google.",
+            )
+
+        # 2. Récupération de l'email du compte Google
+        userinfo_resp = await http_client.get(
+            "https://www.googleapis.com/oauth2/v2/userinfo",
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        if userinfo_resp.status_code == 200:
+            userinfo = userinfo_resp.json()
+            google_email = userinfo.get("email", f"client_{client_id}@google.com")
+        else:
+            google_email = f"client_{client_id}@google.com"
+
+    # 3. Enregistrement ou mise à jour chiffrée
+    res = await db.execute(
+        select(GoogleAccount).where(
+            GoogleAccount.client_id == client_id,
+            GoogleAccount.google_email == google_email,
+        )
+    )
+    account = res.scalar_one_or_none()
+
+    if account:
+        account.access_token_encrypted = encrypt_value(access_token)
+        if refresh_token:
+            account.refresh_token_encrypted = encrypt_value(refresh_token)
+        account.is_active = True
+        account.last_refreshed_at = datetime.now(timezone.utc)
+    else:
+        # Si aucun refresh_token n'a été renvoyé (re-consentement), utiliser une chaîne vide chiffrée
+        refresh_token_str = refresh_token or ""
+        account = GoogleAccount(
+            client_id=client_id,
+            google_email=google_email,
+            access_token_encrypted=encrypt_value(access_token),
+            refresh_token_encrypted=encrypt_value(refresh_token_str),
+            scopes=",".join(settings.GOOGLE_OAUTH_SCOPES),
+            is_active=True,
+        )
+        db.add(account)
+
+    await db.commit()
+    return {
+        "success": True,
+        "message": f"Compte Google ({google_email}) connecté avec succès pour le client '{client.name}'.",
+        "client_id": client.id,
+        "google_email": google_email,
+    }
+
+
+@router.get(
+    "/{client_id}/google/accounts",
+    response_model=list[GoogleAccountSchema],
+    summary="Lister les comptes Google connectés d'un client",
+    description="Retourne la liste des connexions Google OAuth actives pour ce client.",
+)
+async def list_client_google_accounts(
+    client_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> list[GoogleAccountSchema]:
+    """Liste les comptes Google connectés du client."""
+    await _get_client_or_404(client_id, db)
+    result = await db.execute(
+        select(GoogleAccount).where(GoogleAccount.client_id == client_id)
+    )
+    return list(result.scalars().all())
+
+
+@router.delete(
+    "/{client_id}/google/accounts/{account_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Supprimer / Déconnecter un compte Google d'un client",
+    description="Supprime la connexion OAuth et révoque l'accès aux métriques associées.",
+)
+async def delete_client_google_account(
+    client_id: int,
+    account_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_admin),
+) -> None:
+    """Supprime un compte Google lié."""
+    await _get_client_or_404(client_id, db)
+    result = await db.execute(
+        select(GoogleAccount).where(
+            GoogleAccount.id == account_id,
+            GoogleAccount.client_id == client_id,
+        )
+    )
+    account = result.scalar_one_or_none()
+    if account is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Compte Google ID {account_id} introuvable pour le client {client_id}.",
+        )
+
+    await db.delete(account)
+    await db.commit()
+

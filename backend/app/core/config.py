@@ -28,9 +28,17 @@ class Settings(BaseSettings):
     # --- Base de données ---
     DATABASE_URL: str = "postgresql+asyncpg://user:password@localhost:5432/analytics_db"
 
-    # --- Google Analytics 4 ---
+    # --- Google Analytics 4 & OAuth Multi-Clients ---
     GA4_CREDENTIALS_PATH: str = "credentials/ga4_service_account.json"
     GA4_DEFAULT_PROPERTY_ID: str = ""  # ex: "properties/123456789"
+    GOOGLE_CLIENT_ID: str = ""
+    GOOGLE_CLIENT_SECRET: str = ""
+    GOOGLE_OAUTH_REDIRECT_URI: str = "http://localhost:8000/api/v1/clients/google/callback"
+    GOOGLE_OAUTH_SCOPES: List[str] = [
+        "https://www.googleapis.com/auth/analytics.readonly",
+        "https://www.googleapis.com/auth/userinfo.email",
+        "openid",
+    ]
 
     # --- CORS / Hôtes ---
     ALLOWED_ORIGINS: List[str] = [
