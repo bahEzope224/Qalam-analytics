@@ -1,0 +1,26 @@
+# Contexte autorisé uniquement : code, migrations et dépendances.
+**
+!requirements.txt
+!app/
+!app/**
+!alembic/
+!alembic/**
+!alembic.ini
+!create_admin.py
+
+# Ces exclusions restent prioritaires même dans les dossiers autorisés.
+**/.env
+**/.env.*
+**/credentials
+**/credentials/**
+**/secrets
+**/secrets/**
+**/*.json
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/__pycache__
+**/__pycache__/**
+**/*.pyc
+**/*.log

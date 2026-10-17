@@ -1,0 +1,48 @@
+{
+  "card": {
+    "id": 1,
+    "name": "Site de recette",
+    "status": "warning",
+    "health_score": 72,
+    "total_visits": 1800,
+    "trend_pct": 12.5,
+    "client_id": null,
+    "client_name": null,
+    "ga4_error": null
+  },
+  "site": {
+    "id": 1,
+    "name": "Site de recette",
+    "url": "https://recette.example",
+    "ga4_property_id": "123456789",
+    "status": "warning",
+    "health_score": 72,
+    "is_active": true,
+    "client_id": null,
+    "google_account_id": null,
+    "ga4_error": null,
+    "last_synced_at": null,
+    "created_at": "2026-10-13T12:00:00Z",
+    "total_visits": 1800,
+    "bounce_rate_pct": 34.2,
+    "avg_session_duration_seconds": 134
+  },
+  "detail": {
+    "site_id": 1,
+    "site_name": "Site de recette",
+    "period_days": 30,
+    "kpis": {
+      "total_visits": 1800,
+      "trend_pct": 12.5,
+      "bounce_rate_pct": 34.2
+    },
+    "traffic_series": [
+      { "date": "2026-10-11", "sessions": 800 },
+      { "date": "2026-10-12", "sessions": 1000 }
+    ],
+    "top_pages": [
+      { "rank": 1, "path": "/accueil", "page_views": 900, "traffic_pct": 50 }
+    ],
+    "acquisition_sources": { "organic": 45, "direct": 25, "social": 18, "referral": 12 }
+  }
+}

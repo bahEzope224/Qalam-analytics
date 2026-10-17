@@ -15,7 +15,7 @@ Flux JWT :
     5. Quand l'access_token expire, le frontend utilise /refresh pour en obtenir un nouveau.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -54,6 +54,7 @@ _bearer_scheme = HTTPBearer(auto_error=False)
 )
 async def login(
     payload: LoginRequest,
+    response: Response,
     db: AsyncSession = Depends(get_db),
 ) -> TokenSchema:
    
@@ -82,6 +83,8 @@ async def login(
     access_token = create_access_token(data={"sub": user.email})
     refresh_token = create_refresh_token(data={"sub": user.email})
 
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
     return TokenSchema(
         access_token=access_token,
         refresh_token=refresh_token,
@@ -103,6 +106,7 @@ async def login(
     ),
 )
 async def refresh_token(
+    response: Response,
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
     db: AsyncSession = Depends(get_db),
 ) -> TokenSchema:
@@ -133,6 +137,8 @@ async def refresh_token(
     new_access_token = create_access_token(data={"sub": email})
     new_refresh_token = create_refresh_token(data={"sub": email})
 
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
     return TokenSchema(
         access_token=new_access_token,
         refresh_token=new_refresh_token,

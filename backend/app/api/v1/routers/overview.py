@@ -22,6 +22,7 @@ from app.schemas.metrics import GlobalMetrics
 from app.schemas.site import ClientGroupedOverview, SiteDashboardCard
 from app.services.aggregation import AggregationService, compute_trend
 from app.services.ga4_client import GA4Client
+from app.services.google_oauth import GoogleConnectionError
 
 router = APIRouter()
 
@@ -103,9 +104,9 @@ async def get_dashboard_cards(
     result = await db.execute(query)
     sites = result.scalars().all()
 
-    from app.services.aggregation import _period_dates
-    start, end = _period_dates(period)
-    prev_start, prev_end = _period_dates(period * 2)
+    from app.services.aggregation import _period_windows
+    # Deux fenêtres de N jours consécutives empêchent de recompter la période actuelle.
+    (start, end), (prev_start, prev_end) = _period_windows(period)
 
     cards: list[SiteDashboardCard] = []
     for site in sites:
@@ -140,6 +141,19 @@ async def get_dashboard_cards(
                 client_id=site.client_id,
                 client_name=client_name,
             ))
+        except GoogleConnectionError as exc:
+            # Une connexion absente concerne ce site, pas toutes les cartes du dashboard.
+            cards.append(SiteDashboardCard(
+                id=site.id,
+                name=site.name,
+                status=site.status,
+                health_score=site.health_score,
+                total_visits=None,
+                trend_pct=None,
+                client_id=site.client_id,
+                client_name=client_name,
+                ga4_error=exc.code,
+            ))
         except Exception:
             cards.append(SiteDashboardCard(
                 id=site.id,
@@ -154,8 +168,8 @@ async def get_dashboard_cards(
 
     # Tri
     sort_keys = {
-        "trafic":   lambda c: c.total_visits,
-        "tendance": lambda c: c.trend_pct,
+        "trafic":   lambda c: c.total_visits if c.total_visits is not None else -1,
+        "tendance": lambda c: c.trend_pct if c.trend_pct is not None else float("-inf"),
         "sante":    lambda c: c.health_score,
     }
     cards.sort(key=sort_keys[sort_by], reverse=True)
@@ -177,13 +191,17 @@ async def get_dashboard_cards(
 )
 async def get_grouped_overview(
     period: int = Query(default=30, description="Période en jours (7, 30 ou 90)."),
+    client_id: int | None = Query(
+        default=None,
+        description="Limiter le regroupement à un client spécifique.",
+    ),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> list[ClientGroupedOverview]:
     """Regroupe les cards de sites par client avec totaux calculés."""
     cards = await get_dashboard_cards(
         period=period,
-        client_id=None,
+        client_id=client_id,
         sort_by="trafic",
         db=db,
         current_user=current_user,
@@ -205,7 +223,7 @@ async def get_grouped_overview(
                 client_id=cid,
                 client_name=client_names[cid],
                 sites_count=len(site_cards),
-                total_visits=sum(c.total_visits for c in site_cards),
+                total_visits=sum(c.total_visits or 0 for c in site_cards),
                 sites=site_cards,
             )
         )
@@ -213,4 +231,3 @@ async def get_grouped_overview(
     # Tri par total de visites décroissant
     grouped_results.sort(key=lambda g: g.total_visits, reverse=True)
     return grouped_results
-

@@ -44,27 +44,8 @@ async def get_current_user(
 
     Extrait et valide le Bearer JWT depuis le header ``Authorization``,
     puis charge l'utilisateur correspondant depuis la base de données.
-    Si AUTH_ENABLED est à False, renvoie un utilisateur fictif pour le dev.
+    Aucun utilisateur n'est créé automatiquement pour une requête anonyme.
     """
-    from app.core.config import settings
-
-    if not settings.AUTH_ENABLED:
-        # Tente de trouver un utilisateur existant dans la base
-        result = await db.execute(select(User).limit(1))
-        user = result.scalar_one_or_none()
-        if user is None:
-            # Crée un utilisateur de test par défaut
-            user = User(
-                email="admin@qalam-analytics.local",
-                full_name="Administrateur de Test",
-                hashed_password="fakehashedpassword",
-                is_active=True,
-                is_admin=True,
-            )
-            db.add(user)
-            await db.flush()
-        return user
-
     if credentials is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

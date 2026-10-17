@@ -29,6 +29,7 @@ from app.schemas.metrics import (
     TrafficDataPoint,
 )
 from app.services.ga4_client import GA4Client
+from app.services.google_oauth import GoogleConnectionError
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +38,29 @@ logger = logging.getLogger(__name__)
 # Helpers
 # ---------------------------------------------------------------------------
 
+def _period_windows(
+    days: int, end_date: date | None = None
+) -> tuple[tuple[str, str], tuple[str, str]]:
+    """Retourne deux fenêtres consécutives de même durée, sans chevauchement.
+
+    La fenêtre courante se termine à ``end_date`` (aujourd'hui par défaut).
+    La fenêtre précédente se termine la veille du début de la fenêtre courante.
+    Les bornes sont inclusives, comme les plages de dates attendues par GA4.
+    """
+    if days < 1:
+        raise ValueError("La durée d'une période doit être supérieure à zéro.")
+
+    current_end = end_date or date.today()
+    current_start = current_end - timedelta(days=days - 1)
+    previous_end = current_start - timedelta(days=1)
+    previous_start = previous_end - timedelta(days=days - 1)
+
+    return (
+        (current_start.isoformat(), current_end.isoformat()),
+        (previous_start.isoformat(), previous_end.isoformat()),
+    )
+
+
 def _period_dates(days: int) -> tuple[str, str]:
     """
     Retourne les dates de début/fin pour une période de N jours.
@@ -44,9 +68,8 @@ def _period_dates(days: int) -> tuple[str, str]:
     Returns:
         Tuple (start_date, end_date) au format 'YYYY-MM-DD'.
     """
-    end = date.today()
-    start = end - timedelta(days=days - 1)
-    return start.isoformat(), end.isoformat()
+    current, _ = _period_windows(days)
+    return current
 
 
 def compute_trend(current: float, previous: float) -> float:
@@ -160,8 +183,8 @@ class AggregationService:
             SiteDetailMetrics prêt à sérialiser.
         """
         client = await self._get_client(site)
-        start, end = _period_dates(period_days)
-        prev_start, prev_end = _period_dates(period_days * 2)
+        # Comparer N jours aux N jours immédiatement précédents, sans chevauchement.
+        (start, end), (prev_start, prev_end) = _period_windows(period_days)
 
         # --- KPIs période actuelle ---
         kpis_current = client.get_period_kpis(start, end)
@@ -249,8 +272,17 @@ class AggregationService:
                     bounce_rate_pct=round(kpis["bounce_rate"] * 100, 1),
                     avg_session_duration_seconds=kpis["avg_session_duration"],
                 ))
+            except GoogleConnectionError as exc:
+                # Un site en attente de consentement ne doit pas masquer tous les autres.
+                results.append(SiteListMetrics(
+                    site_id=site.id,
+                    total_visits=None,
+                    bounce_rate_pct=None,
+                    avg_session_duration_seconds=None,
+                    ga4_error=exc.code,
+                ))
             except Exception as exc:
-                logger.error("Erreur GA4 pour site %s: %s", site.name, exc)
+                logger.error("Erreur GA4 pour site %s: %s", site.id, type(exc).__name__)
                 results.append(SiteListMetrics(
                     site_id=site.id,
                     total_visits=0,
@@ -292,8 +324,11 @@ class AggregationService:
                 if kpis["sessions"] > 0:
                     bounce_rates.append(kpis["bounce_rate"] * 100)
                 active_count += 1
+            except GoogleConnectionError:
+                # Les autres sites conservent leurs métriques globales.
+                continue
             except Exception as exc:
-                logger.warning("Impossible de récupérer GA4 pour %s: %s", site.name, exc)
+                logger.warning("Impossible de récupérer GA4 pour %s: %s", site.id, type(exc).__name__)
 
         avg_bounce = round(sum(bounce_rates) / len(bounce_rates), 1) if bounce_rates else 0.0
 
@@ -328,8 +363,8 @@ class AggregationService:
         Returns:
             ReportResponse prêt à sérialiser ou à exporter en PDF.
         """
-        start, end = _period_dates(period_days)
-        prev_start, prev_end = _period_dates(period_days * 2)
+        # Les résumés utilisent les mêmes fenêtres consécutives que le dashboard.
+        (start, end), (prev_start, prev_end) = _period_windows(period_days)
 
         # Cumul du trafic journalier sur tous les sites
         cumul: dict[str, int] = {}
@@ -358,8 +393,10 @@ class AggregationService:
                     trend_pct=trend,
                     is_healthy=(site.status == SiteStatus.healthy),
                 ))
+            except GoogleConnectionError:
+                raise
             except Exception as exc:
-                logger.error("Rapport – erreur GA4 pour %s: %s", site.name, exc)
+                logger.error("Rapport – erreur GA4 pour %s: %s", site.id, type(exc).__name__)
 
         global_series = [
             TrafficDataPoint(date=d, sessions=s)
@@ -388,7 +425,7 @@ class AggregationService:
             site: Site à snapshoter.
         """
         today = date.today()
-        start = today.isoformat()
+        (start, _), (previous_day, _) = _period_windows(1, end_date=today)
 
         client = await self._get_client(site)
         kpis = client.get_period_kpis(start, start)
@@ -437,9 +474,8 @@ class AggregationService:
             pm.traffic_pct = p["traffic_pct"] / 100
             pm.rank = p["rank"]
 
-        # Mise à jour du score de santé du site
-        prev_start, _ = _period_dates(60)
-        kpis_prev = client.get_period_kpis(prev_start, (today - timedelta(days=30)).isoformat())
+        # Le snapshot représente une journée : comparer aujourd'hui à la veille.
+        kpis_prev = client.get_period_kpis(previous_day, previous_day)
         trend = compute_trend(kpis["sessions"], kpis_prev["sessions"])
         score = _compute_health_score(kpis["bounce_rate"] * 100, trend)
         site.health_score = score

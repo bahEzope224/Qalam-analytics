@@ -43,19 +43,24 @@ class SiteCreate(SiteBase):
 
 
 
+    google_account_id: int | None = Field(
+        None, description="Compte Google du client à utiliser pour ce site."
+    )
+
+
 class SiteUpdate(BaseModel):
-   
     name: str | None = Field(None, min_length=1, max_length=255)
     url: str | None = None
     ga4_property_id: str | None = None
     is_active: bool | None = None
-    client_id: int | None = Field(
-        None, description="ID du client propriétaire (passer null ou un ID pour réassigner)."
+    client_id: int | None = None
+    google_account_id: int | None = Field(
+        None, description="Compte Google choisi (null pour retirer le choix)."
     )
 
 
 # ---------------------------------------------------------------------------
-# Réponses API
+# Reponses API
 # ---------------------------------------------------------------------------
 
 class SiteSchema(BaseModel):
@@ -68,6 +73,8 @@ class SiteSchema(BaseModel):
     health_score: int = Field(..., ge=0, le=100, description="Score de santé (0–100).")
     is_active: bool
     client_id: int | None = Field(None, description="ID du client propriétaire (si rattaché).")
+    google_account_id: int | None = Field(None, description="Compte Google utilisé par le site.")
+    ga4_error: str | None = Field(None, description="Code d'erreur de connexion GA4 pour la liste.")
     last_synced_at: datetime | None
     created_at: datetime
 
@@ -97,12 +104,13 @@ class SiteDashboardCard(BaseModel):
     name: str
     status: SiteStatus
     health_score: int = Field(..., ge=0, le=100)
-    total_visits: int
-    trend_pct: float = Field(
+    total_visits: int | None
+    trend_pct: float | None = Field(
         ..., description="Variation % vs la période précédente. Ex. +12.5 ou -4.1."
     )
     client_id: int | None = Field(None, description="ID du client propriétaire.")
     client_name: str | None = Field(None, description="Nom du client propriétaire.")
+    ga4_error: str | None = None
 
     model_config = {"from_attributes": True}
 

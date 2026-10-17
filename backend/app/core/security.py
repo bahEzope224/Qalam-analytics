@@ -121,7 +121,10 @@ def create_refresh_token(
     """
     to_encode = data.copy()
     now = datetime.now(timezone.utc)
-    expire = now + (expires_delta if expires_delta is not None else timedelta(days=7))
+    expire = now + (
+        expires_delta if expires_delta is not None
+        else timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+    )
     to_encode.update({
         "exp": expire,
         "iat": now,
@@ -171,6 +174,7 @@ def verify_token(token: str, expected_type: str = "access") -> dict[str, Any]:
             token,
             settings.SECRET_KEY,
             algorithms=[settings.ALGORITHM],
+            options={"require_exp": True, "require_iat": True, "require_sub": True},
         )
     except JWTError:
         raise credentials_exception
@@ -180,13 +184,13 @@ def verify_token(token: str, expected_type: str = "access") -> dict[str, Any]:
     if token_type != expected_type:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Type de token incorrect. Attendu : '{expected_type}', reçu : '{token_type}'.",
+            detail="Type de token incorrect.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
     # Vérification de la présence du sujet
     subject: str | None = payload.get("sub")
-    if subject is None:
+    if not isinstance(subject, str) or not subject.strip():
         raise credentials_exception
 
     return payload

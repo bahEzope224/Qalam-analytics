@@ -7,6 +7,7 @@
 
 import React from 'react';
 import { NavLink } from 'react-router-dom';
+import { useAuth } from '../../auth/AuthContext';
 
 // Icônes SVG inline légères (pas de dépendance externe)
 const IconDashboard = () => (
@@ -30,6 +31,12 @@ const IconReports = () => (
   </svg>
 );
 
+const IconClients = () => (
+  <svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+    <path strokeLinecap="round" strokeLinejoin="round" d="M17 20h5v-2a4 4 0 00-6-3.46M17 20H7m10 0v-2c0-1.1-.3-2.13-.82-3M7 20H2v-2a4 4 0 016-3.46M7 20v-2c0-1.1.3-2.13.82-3m8.36 0a5 5 0 00-8.36 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 2a2 2 0 11-4 0 2 2 0 014 0zM7 9a2 2 0 11-4 0 2 2 0 014 0z" />
+  </svg>
+);
+
 const IconSettings = () => (
   <svg width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
     <path strokeLinecap="round" strokeLinejoin="round"
@@ -41,11 +48,15 @@ const IconSettings = () => (
 const NAV_ITEMS = [
   { to: '/',          label: 'Tableau de bord', Icon: IconDashboard },
   { to: '/sites',     label: 'Sites',           Icon: IconSites     },
+  { to: '/clients',   label: 'Clients',         Icon: IconClients   },
+  { to: '/domaines',  label: 'Domaines',        Icon: IconSites     },
   { to: '/rapports',  label: 'Rapports',        Icon: IconReports   },
   { to: '/parametres',label: 'Paramètres',      Icon: IconSettings  },
 ];
 
 export default function Sidebar() {
+  const { user, logout } = useAuth();
+
   return (
     <aside style={{
       width: 'var(--sidebar-width)',
@@ -124,14 +135,24 @@ export default function Sidebar() {
         ))}
       </nav>
 
-      {/* Footer */}
+      {/* Session administrateur */}
       <div style={{
         padding: 'var(--space-4) var(--space-6)',
         borderTop: '1px solid var(--color-border)',
         fontSize: 'var(--text-xs)',
         color: 'var(--color-text-secondary)',
       }}>
-        © 2026 QALAM SOFTWARE
+        <p style={{ margin: '0 0 var(--space-2)', overflowWrap: 'anywhere' }}>
+          {user?.full_name || user?.email}
+        </p>
+        <button onClick={logout} style={{
+          width: '100%', padding: 'var(--space-2)', cursor: 'pointer',
+          border: '1px solid var(--color-border)', borderRadius: 'var(--radius-md)',
+          background: 'var(--color-bg-page)', color: 'var(--color-text-primary)',
+          fontSize: 'var(--text-xs)', fontWeight: 'var(--weight-medium)',
+        }}>
+          Se déconnecter
+        </button>
       </div>
     </aside>
   );

@@ -23,6 +23,8 @@ Thumbs.db
 # ──────────────────────────────────────────────────────────
 .env
 .env.local
+.env.*
+!.env.example
 .env.*.local
 backend/.env
 frontend/.env

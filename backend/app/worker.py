@@ -30,6 +30,7 @@ celery_app = Celery(
     backend=settings.REDIS_URL,
     include=[
         "app.tasks.ingestion",
+        "app.tasks.hosting_sync",
     ],
 )
 
@@ -74,6 +75,12 @@ celery_app.conf.update(
 # ---------------------------------------------------------------------------
 
 celery_app.conf.beat_schedule = {
+    # Les dates et statuts des domaines sont rafraîchis chaque jour.
+    "sync-hosting-domains-daily": {
+        "task": "app.tasks.hosting_sync.sync_all_hosting_accounts",
+        "schedule": crontab(hour=3, minute=0),
+        "options": {"queue": "default"},
+    },
     # -----------------------------------------------------------------------
     # Ingestion nocturne – tous les jours à 02h00 (Paris)
     # Récupère et stocke les métriques GA4 de TOUS les sites.

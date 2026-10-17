@@ -74,6 +74,8 @@ class GoogleAccountSchema(BaseModel):
     is_active: bool
     connected_at: datetime
     last_refreshed_at: datetime | None = None
+    token_expires_at: datetime | None = None
+    last_error: str | None = None
 
     model_config = {"from_attributes": True}
 

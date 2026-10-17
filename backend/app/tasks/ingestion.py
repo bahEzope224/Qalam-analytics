@@ -77,14 +77,13 @@ class BaseIngestionTask(Task):
     def on_failure(self, exc, task_id, args, kwargs, einfo):
         logger.error(
             "❌ Tâche %s [%s] échouée : %s",
-            self.name, task_id, exc,
-            exc_info=einfo,
+            self.name, task_id, type(exc).__name__,
         )
 
     def on_retry(self, exc, task_id, args, kwargs, einfo):
         logger.warning(
             "🔄 Tâche %s [%s] – retry n°%d : %s",
-            self.name, task_id, self.request.retries, exc,
+            self.name, task_id, self.request.retries, type(exc).__name__,
         )
 
     def on_success(self, retval, task_id, args, kwargs):
@@ -223,8 +222,11 @@ def fetch_site_metrics(self: BaseIngestionTask, site_id: int) -> dict[str, Any]:
     try:
         return _run_async(_do_snapshot(site_id))
     except Exception as exc:
-        logger.error("Erreur ingestion site ID=%d : %s", site_id, exc)
-        raise self.retry(exc=exc, countdown=2 ** self.request.retries * 60)
+        logger.error("Erreur ingestion site ID=%d : %s", site_id, type(exc).__name__)
+        # Celery journalise lui-même l'exception et stocke le résultat du retry.
+        # Ne pas lui transmettre le corps d'une erreur fournisseur contenant un token.
+        safe_error = RuntimeError(f"Échec ingestion site ID={site_id} ({type(exc).__name__})")
+        raise self.retry(exc=safe_error, countdown=2 ** self.request.retries * 60) from None
 
 
 # ---------------------------------------------------------------------------
@@ -250,7 +252,12 @@ def update_all_health_scores() -> dict[str, Any]:
     """
     logger.info("🔄 Recalcul des scores de santé – %s", datetime.now(timezone.utc))
 
-    from app.services.aggregation import _compute_health_score, _status_from_score, compute_trend
+    from app.services.aggregation import (
+        _compute_health_score,
+        _period_windows,
+        _status_from_score,
+        compute_trend,
+    )
 
     async def _recalculate() -> dict[str, Any]:
         from app.db.session import AsyncSessionLocal
@@ -268,28 +275,29 @@ def update_all_health_scores() -> dict[str, Any]:
             for site in sites:
                 try:
                     today = date.today()
+                    # Les deux agrégats couvrent exactement 30 jours chacun.
+                    current_range, previous_range = _period_windows(30, end_date=today)
+                    current_start = date.fromisoformat(current_range[0])
+                    current_end = date.fromisoformat(current_range[1])
+                    previous_start = date.fromisoformat(previous_range[0])
+                    previous_end = date.fromisoformat(previous_range[1])
 
                     # Sessions des 30 derniers jours
                     res_cur = await db.execute(
                         select(sqlfunc.sum(MetricsSnapshot.sessions)).where(
                             MetricsSnapshot.site_id == site.id,
-                            MetricsSnapshot.snapshot_date >= date.fromordinal(
-                                today.toordinal() - 30
-                            ),
+                            MetricsSnapshot.snapshot_date >= current_start,
+                            MetricsSnapshot.snapshot_date <= current_end,
                         )
                     )
                     sessions_cur = res_cur.scalar() or 0
 
-                    # Sessions des 30 jours précédents (j-60 → j-30)
+                    # Sessions des 30 jours précédents, sans jour commun.
                     res_pre = await db.execute(
                         select(sqlfunc.sum(MetricsSnapshot.sessions)).where(
                             MetricsSnapshot.site_id == site.id,
-                            MetricsSnapshot.snapshot_date >= date.fromordinal(
-                                today.toordinal() - 60
-                            ),
-                            MetricsSnapshot.snapshot_date < date.fromordinal(
-                                today.toordinal() - 30
-                            ),
+                            MetricsSnapshot.snapshot_date >= previous_start,
+                            MetricsSnapshot.snapshot_date <= previous_end,
                         )
                     )
                     sessions_pre = res_pre.scalar() or 0
@@ -298,9 +306,8 @@ def update_all_health_scores() -> dict[str, Any]:
                     res_bounce = await db.execute(
                         select(sqlfunc.avg(MetricsSnapshot.bounce_rate)).where(
                             MetricsSnapshot.site_id == site.id,
-                            MetricsSnapshot.snapshot_date >= date.fromordinal(
-                                today.toordinal() - 30
-                            ),
+                            MetricsSnapshot.snapshot_date >= current_start,
+                            MetricsSnapshot.snapshot_date <= current_end,
                         )
                     )
                     avg_bounce = (res_bounce.scalar() or 0.0) * 100  # → pourcentage
@@ -319,7 +326,7 @@ def update_all_health_scores() -> dict[str, Any]:
                     )
 
                 except Exception as exc:
-                    logger.error("Erreur recalcul site '%s': %s", site.name, exc)
+                    logger.error("Erreur recalcul site ID=%s: %s", site.id, type(exc).__name__)
                     errors += 1
 
             await db.commit()

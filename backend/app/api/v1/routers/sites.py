@@ -22,6 +22,7 @@ from app.api.v1.dependencies import (
     get_db,
 )
 from app.models.site import Site, SiteStatus
+from app.models.google_account import GoogleAccount
 from app.models.user import User
 from app.schemas.metrics import SiteDetailMetrics
 from app.schemas.site import SiteCreate, SiteSchema, SiteUpdate, SiteDashboardCard
@@ -113,6 +114,8 @@ async def list_sites(
                 health_score=site.health_score,
                 is_active=site.is_active,
                 client_id=site.client_id,
+                google_account_id=site.google_account_id,
+                ga4_error=m.ga4_error if m else None,
                 last_synced_at=site.last_synced_at,
                 created_at=site.created_at,
                 total_visits=m.total_visits if m else None,
@@ -135,6 +138,7 @@ async def list_sites(
 )
 async def get_sites_overview_compat(
     period: int = Query(default=30),
+    client_id: int | None = Query(default=None),
     sort_by: Literal["trafic", "tendance", "sante"] = Query(default="trafic"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
@@ -143,7 +147,10 @@ async def get_sites_overview_compat(
         from fastapi import HTTPException
         raise HTTPException(status_code=400, detail="La période doit être de 7, 30 ou 90 jours.")
     from app.api.v1.routers.overview import get_dashboard_cards
-    return await get_dashboard_cards(period=period, sort_by=sort_by, db=db, current_user=current_user)
+    # Un appel Python direct ne résout pas Query(None) : transmettre le filtre explicitement.
+    return await get_dashboard_cards(
+        period=period, client_id=client_id, sort_by=sort_by, db=db, current_user=current_user
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -202,7 +209,7 @@ async def get_site_realtime(
         {"site_id": 1, "active_users": 42}
     """
     site = await _get_site_or_404(site_id, db)
-    client = await GA4Client.create(property_id=site.ga4_property_id, db=db)
+    client = await GA4Client.create_for_site(site=site, db=db)
     active_users = client.get_realtime_users()
     return {"site_id": site_id, "site_name": site.name, "active_users": active_users}
 
@@ -237,11 +244,21 @@ async def create_site(
             detail="Un site avec cette URL ou cet ID GA4 existe déjà.",
         )
 
+    if payload.google_account_id is not None:
+        account = (await db.execute(select(GoogleAccount).where(
+            GoogleAccount.id == payload.google_account_id,
+            GoogleAccount.client_id == payload.client_id,
+            GoogleAccount.is_active.is_(True),
+        ))).scalar_one_or_none()
+        if account is None:
+            raise HTTPException(409, "Le compte Google sélectionné n'est pas actif pour ce client.")
+
     site = Site(
         name=payload.name,
         url=payload.url,
         ga4_property_id=payload.ga4_property_id,
         client_id=payload.client_id,
+        google_account_id=payload.google_account_id,
         status=SiteStatus.healthy,
         health_score=100,
     )
@@ -258,6 +275,7 @@ async def create_site(
         health_score=site.health_score,
         is_active=site.is_active,
         client_id=site.client_id,
+        google_account_id=site.google_account_id,
         last_synced_at=site.last_synced_at,
         created_at=site.created_at,
     )
@@ -285,6 +303,26 @@ async def update_site(
     site = await _get_site_or_404(site_id, db)
 
     update_data = payload.model_dump(exclude_unset=True)
+    effective_client_id = update_data.get("client_id", site.client_id)
+
+    # Changer ou retirer le client invalide la sélection OAuth précédente.
+    if "client_id" in update_data and effective_client_id != site.client_id:
+        update_data.setdefault("google_account_id", None)
+
+    selected_account_id = update_data.get("google_account_id", site.google_account_id)
+    if effective_client_id is None:
+        if selected_account_id is not None and "google_account_id" in update_data:
+            raise HTTPException(409, "Un site sans client ne peut pas utiliser de compte Google.")
+        update_data["google_account_id"] = None
+    elif selected_account_id is not None:
+        account = (await db.execute(select(GoogleAccount).where(
+            GoogleAccount.id == selected_account_id,
+            GoogleAccount.client_id == effective_client_id,
+            GoogleAccount.is_active.is_(True),
+        ))).scalar_one_or_none()
+        if account is None:
+            raise HTTPException(409, "Le compte Google sélectionné n'est pas actif pour ce client.")
+
     for field, value in update_data.items():
         setattr(site, field, value)
 
@@ -300,6 +338,7 @@ async def update_site(
         health_score=site.health_score,
         is_active=site.is_active,
         client_id=site.client_id,
+        google_account_id=site.google_account_id,
         last_synced_at=site.last_synced_at,
         created_at=site.created_at,
     )

@@ -9,10 +9,10 @@
  *     id          {string|number}
  *     name        {string}         — ex. "Certiskool.fr"
  *     url         {string}         — ex. "https://certiskool.fr"
- *     health      {number}         — score de santé en % (0-100)
- *     sessions    {number}         — sessions sur la période
- *     change      {number}         — variation % vs période précédente
- *     status      {'ok'|'warn'|'error'}
+ *     health_score {number}        — score de santé en % (0-100)
+ *     total_visits {number}        — sessions sur la période
+ *     trend_pct    {number}        — variation % vs période précédente
+ *     status       {'healthy'|'warning'|'offline'|'error'}
  *   onClick {(site) => void}       — callback clic
  */
 
@@ -29,7 +29,8 @@ const ExternalIcon = () => (
 export default function SiteCard({ site, onClick }) {
   if (!site) return null;
 
-  const { name, url, health = 0, sessions = 0, change = null, status = 'ok' } = site;
+  // Utiliser les champs de SiteDashboardCard sans masquer les valeurs API par des zéros.
+  const { name, url, health_score: health, total_visits: sessions, trend_pct: change = null, status } = site;
 
   const isPositive = change !== null && change >= 0;
   const changeColor = change === null
@@ -125,7 +126,7 @@ export default function SiteCard({ site, onClick }) {
             Sessions
           </p>
           <p style={{ margin: 0, fontSize: 'var(--text-xl)', fontWeight: 'var(--weight-bold)', color: 'var(--color-text-primary)', fontFamily: 'var(--font-display)' }}>
-            {sessions.toLocaleString('fr-FR')}
+            {sessions == null ? '—' : sessions.toLocaleString('fr-FR')}
           </p>
         </div>
         {change !== null && (
@@ -134,6 +135,11 @@ export default function SiteCard({ site, onClick }) {
           </span>
         )}
       </div>
+      {site.ga4_error && site.client_id && (
+        <a href={`/clients/${site.client_id}`} onClick={event => event.stopPropagation()}>
+          {site.ga4_error === 'refresh_unavailable' ? 'Google temporairement indisponible' : 'Connexion Google requise'}
+        </a>
+      )}
     </div>
   );
 }

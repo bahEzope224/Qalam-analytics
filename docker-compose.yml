@@ -12,7 +12,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-qalam}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-qalam_secret}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Définir POSTGRES_PASSWORD dans le fichier .env racine}
       POSTGRES_DB: ${POSTGRES_DB:-analytics_db}
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -37,14 +37,34 @@ services:
       timeout: 5s
       retries: 5
 
+  # ── Migrations de base ──────────────────────────────────
+  migrate:
+    image: ${BACKEND_IMAGE:-qalam-backend:local}
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: qalam_migrate
+    env_file:
+      - ./backend/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-qalam}:${POSTGRES_PASSWORD:?Définir POSTGRES_PASSWORD dans le fichier .env racine}@db:5432/${POSTGRES_DB:-analytics_db}
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+
   # ── API FastAPI ─────────────────────────────────────────
   backend:
+    image: ${BACKEND_IMAGE:-qalam-backend:local}
     build:
       context: ./backend
       dockerfile: Dockerfile
     container_name: qalam_backend
     restart: unless-stopped
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       db:
         condition: service_healthy
       redis:
@@ -52,9 +72,10 @@ services:
     env_file:
       - ./backend/.env
     environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-qalam}:${POSTGRES_PASSWORD:-qalam_secret}@db:5432/${POSTGRES_DB:-analytics_db}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-qalam}:${POSTGRES_PASSWORD:?Définir POSTGRES_PASSWORD dans le fichier .env racine}@db:5432/${POSTGRES_DB:-analytics_db}
       REDIS_URL: redis://redis:6379/0
       ENV: development
+      AUTH_ENABLED: "true"
     ports:
       - "8000:8000"
     healthcheck:
@@ -63,20 +84,69 @@ services:
       timeout: 10s
       retries: 3
 
-  # # ── Interface React (Nginx) ─────────────────────────────
-  # frontend:
-  #   build:
-  #     context: ./frontend
-  #     dockerfile: Dockerfile
-  #     args:
-  #       VITE_API_URL: http://localhost:8000
-  #   container_name: qalam_frontend
-  #   restart: unless-stopped
-  #   depends_on:
-  #     backend:
-  #       condition: service_healthy
-  #   ports:
-  #     - "80:80"
+  # ── Worker Celery ───────────────────────────────────────
+  worker:
+    image: ${BACKEND_IMAGE:-qalam-backend:local}
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: qalam_worker
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    env_file:
+      - ./backend/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-qalam}:${POSTGRES_PASSWORD:?Définir POSTGRES_PASSWORD dans le fichier .env racine}@db:5432/${POSTGRES_DB:-analytics_db}
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      ENV: development
+      AUTH_ENABLED: "true"
+    command: ["celery", "-A", "app.worker", "worker", "--loglevel=info", "--queues=ingestion,default,reports"]
+
+  # ── Scheduler Celery Beat ───────────────────────────────
+  beat:
+    image: ${BACKEND_IMAGE:-qalam-backend:local}
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: qalam_beat
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    env_file:
+      - ./backend/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-qalam}:${POSTGRES_PASSWORD:?Définir POSTGRES_PASSWORD dans le fichier .env racine}@db:5432/${POSTGRES_DB:-analytics_db}
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      ENV: development
+      AUTH_ENABLED: "true"
+    command: ["celery", "-A", "app.worker", "beat", "--loglevel=info", "--schedule=/tmp/celerybeat-schedule"]
+
+  # ── Interface React (Nginx) ─────────────────────────────
+  frontend:
+    image: ${FRONTEND_IMAGE:-qalam-frontend:local}
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000}
+    container_name: qalam_frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "80:80"
 
 volumes:
   postgres_data:

@@ -66,6 +66,8 @@ class GoogleAccount(Base):
     last_refreshed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     # --- Relations ---
     client: Mapped["Client"] = relationship(  # noqa: F821

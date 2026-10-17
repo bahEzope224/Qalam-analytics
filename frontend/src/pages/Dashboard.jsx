@@ -2,17 +2,23 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Topbar from '../components/layout/Topbar';
 import SiteCard from '../components/cards/SiteCard';
+import StatCard from '../components/cards/StatCard';
 import { useApi } from '../hooks/useApi';
-import { fetchOverview } from '../services/api';
+import { fetchClients, fetchOverview } from '../services/api';
 
 export default function Dashboard() {
   const [period, setPeriod] = useState(30);
   const [sortBy, setSortBy] = useState('trafic'); // 'trafic' ou 'tendance'
+  const [clientId, setClientId] = useState('');
   const navigate = useNavigate();
 
   const { data: sites, loading, error } = useApi(
-    () => fetchOverview(period), // TODO: pass sortBy to API if supported, or sort on client
-    [period]
+    () => fetchOverview(period, clientId || null, sortBy),
+    [period, clientId, sortBy]
+  );
+  const { data: clients, error: clientsError } = useApi(
+    () => fetchClients(),
+    []
   );
 
   // Client-side sorting if needed
@@ -26,6 +32,7 @@ export default function Dashboard() {
     }
     return list;
   }, [sites, sortBy]);
+  const totalVisits = sortedSites.reduce((total, site) => total + (site.total_visits || 0), 0);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
@@ -47,6 +54,26 @@ export default function Dashboard() {
               Surveillance des performances et de la santé du réseau.
             </p>
           </div>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)' }}>
+            Client :
+            <select
+              aria-label="Filtrer par client"
+              value={clientId}
+              onChange={event => setClientId(event.target.value)}
+              style={{
+                border: '1px solid var(--color-border)',
+                borderRadius: 'var(--radius-md)',
+                padding: 'var(--space-2) var(--space-3)',
+                background: 'var(--color-bg-card)',
+                color: 'var(--color-text-primary)',
+              }}
+            >
+              <option value="">Tous les clients</option>
+              {(clients ?? []).filter(client => Object.prototype.hasOwnProperty.call(client, 'contact_email')).map(client => (
+                <option key={client.id} value={client.id}>{client.name}</option>
+              ))}
+            </select>
+          </label>
           
           {/* Toggle de tri */}
           <div style={{
@@ -89,8 +116,7 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* Erreur */}
-        {error && (
+        {(clientsError || error) && (
           <div style={{
             background: 'var(--color-status-error-bg)',
             color: 'var(--color-status-error)',
@@ -99,9 +125,23 @@ export default function Dashboard() {
             marginBottom: 'var(--space-6)',
             fontSize: 'var(--text-sm)',
           }}>
-            ⚠️ Impossible de charger les données : {error}
+            ⚠️ Impossible de charger les données : {error || clientsError}
           </div>
         )}
+
+        <div style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+          gap: 'var(--space-4)',
+          marginBottom: 'var(--space-6)',
+        }}>
+          <StatCard label="Sites affichés" value={sortedSites.length} loading={loading} />
+          <StatCard
+            label="Visites totales"
+            value={loading ? '—' : `${totalVisits.toLocaleString('fr-FR')} visites`}
+            loading={loading}
+          />
+        </div>
 
         {/* Grille de cartes */}
         <div style={{

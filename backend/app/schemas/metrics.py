@@ -135,13 +135,16 @@ class SiteListMetrics(BaseModel):
         Visites totales (30j) | Taux de rebond | Session moyenne
     """
     site_id: int
-    total_visits: int
-    bounce_rate_pct: float
-    avg_session_duration_seconds: float
+    total_visits: int | None
+    bounce_rate_pct: float | None
+    avg_session_duration_seconds: float | None
+    ga4_error: str | None = None
 
     @property
     def avg_session_duration_formatted(self) -> str:
         """Retourne la durée de session formatée (ex. '2m 14s')."""
+        if self.avg_session_duration_seconds is None:
+            return "—"
         minutes = int(self.avg_session_duration_seconds // 60)
         seconds = int(self.avg_session_duration_seconds % 60)
         return f"{minutes}m {seconds:02d}s"

@@ -8,13 +8,16 @@ gérés par l'ESN, avec authentification JWT, versioning et documentation.
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.config import settings
+from app.services.google_oauth import GoogleConnectionError
 import app.models  # noqa: F401 - Enregistre tous les modèles dans le registre SQLAlchemy
-from app.api.v1.routers import auth, clients, overview, sites, settings as settings_router, reports
+from app.api.v1.routers import auth, clients, overview, sites, settings as settings_router, reports, hosting
 
 
 # ---------------------------------------------------------------------------
@@ -80,20 +83,38 @@ if settings.ALLOWED_HOSTS and settings.ALLOWED_HOSTS != ["*"]:
 # Handlers d'erreurs globaux
 # ---------------------------------------------------------------------------
 
-from starlette.exceptions import HTTPException as StarletteHTTPException
-
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(request, exc):
     # Laisse passer les messages spécifiques des routes (ex: "Client introuvable")
     if exc.status_code == 404 and exc.detail == "Not Found":
         return JSONResponse(
             status_code=404,
-            content={"detail": "Ressource introuvable.", "path": str(request.url)},
+            content={"detail": "Ressource introuvable.", "path": request.url.path},
+            headers=exc.headers,
         )
     return JSONResponse(
         status_code=exc.status_code,
         content={"detail": exc.detail},
+        headers=exc.headers,
     )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request, exc):
+    # Pydantic inclut normalement la valeur reçue (mot de passe, token, JSON GA4).
+    return JSONResponse(status_code=422, content={"detail": [
+        {key: error[key] for key in ("loc", "msg", "type")}
+        for error in exc.errors()
+    ]})
+
+
+@app.exception_handler(GoogleConnectionError)
+async def google_connection_error_handler(request, exc):
+    return JSONResponse(status_code=503 if exc.temporary else 409, content={
+        "detail": "Google est temporairement indisponible." if exc.temporary
+        else "La connexion Google doit être rétablie par un administrateur.",
+        "code": exc.code,
+    })
 
 
 @app.exception_handler(500)
@@ -146,6 +167,9 @@ app.include_router(
     prefix=f"{API_PREFIX}/reports",
     tags=["Rapports"],
 )
+
+# Connexions par client et inventaire des domaines ; aucun endpoint de mutation de domaine.
+app.include_router(hosting.router, prefix=API_PREFIX, tags=["Domaines"])
 
 # ---------------------------------------------------------------------------
 # Inclusion des routers de compatibilité (sans /v1 pour le frontend)

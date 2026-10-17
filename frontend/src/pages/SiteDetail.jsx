@@ -13,7 +13,6 @@ import StatCard from '../components/cards/StatCard';
 import TrafficLineChart from '../components/charts/TrafficLineChart';
 import AcquisitionDonutChart from '../components/charts/AcquisitionDonutChart';
 import DataTable from '../components/tables/DataTable';
-import StatusBadge from '../components/badges/StatusBadge';
 import { useApi } from '../hooks/useApi';
 import { fetchSiteDetail } from '../services/api';
 
@@ -37,10 +36,11 @@ export default function SiteDetail() {
   );
 
   const kpis     = data?.kpis     ?? {};
-  const traffic  = data?.traffic  ?? [];
-  const pages    = data?.pages    ?? [];
-  const sources  = data?.sources  ?? {};
-  const siteName = data?.name     ?? '…';
+  // Noms exacts du contrat SiteDetailMetrics, partagé avec les graphiques et le tableau.
+  const traffic  = data?.traffic_series      ?? [];
+  const pages    = data?.top_pages           ?? [];
+  const sources  = data?.acquisition_sources ?? {};
+  const siteName = data?.site_name           ?? '…';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
@@ -83,10 +83,10 @@ export default function SiteDetail() {
           gap: 'var(--space-4)',
           marginBottom: 'var(--space-8)',
         }}>
-          <StatCard label="Visites totales"      value={kpis.sessions}           change={kpis.sessions_change}     loading={loading} />
-          <StatCard label="Utilisateurs"         value={kpis.users}              change={kpis.users_change}        loading={loading} />
-          <StatCard label="Taux de rebond"       value={kpis.bounce_rate != null ? `${(kpis.bounce_rate * 100).toFixed(1)}%` : '—'} loading={loading} />
-          <StatCard label="Durée moy. session"   value={kpis.avg_session_duration != null ? formatDuration(kpis.avg_session_duration) : '—'} loading={loading} />
+          {/* SiteKPIs expose visites, tendance et rebond ; les taux sont déjà en %. */}
+          <StatCard label="Visites totales" value={kpis.total_visits ?? '—'} loading={loading} />
+          <StatCard label="Tendance" value={kpis.trend_pct != null ? `${kpis.trend_pct > 0 ? '+' : ''}${kpis.trend_pct.toFixed(1)}%` : '—'} loading={loading} />
+          <StatCard label="Taux de rebond" value={kpis.bounce_rate_pct != null ? `${kpis.bounce_rate_pct.toFixed(1)}%` : '—'} loading={loading} />
         </div>
 
         {/* Graphiques */}
@@ -141,10 +141,4 @@ export default function SiteDetail() {
       </main>
     </div>
   );
-}
-
-function formatDuration(seconds) {
-  const m = Math.floor(seconds / 60);
-  const s = Math.round(seconds % 60);
-  return `${m}m ${s.toString().padStart(2, '0')}s`;
 }

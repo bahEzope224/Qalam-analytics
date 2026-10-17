@@ -17,7 +17,8 @@ from app.core.config import settings
 
 engine = create_async_engine(
     settings.DATABASE_URL,
-    echo=(settings.ENV == "development"),   # log SQL uniquement en dev
+    echo=False,                            # ne pas journaliser les credentials SQL
+    hide_parameters=True,                  # masque aussi les paramètres dans les erreurs
     pool_pre_ping=True,                     # vérifie la connexion avant usage
     pool_size=10,
     max_overflow=20,

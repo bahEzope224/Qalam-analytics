@@ -160,12 +160,12 @@ async def test_ga4_connection(
             last_test_at=now,
             message="Connexion réussie." if ok else "Échec de la connexion. Vérifiez les credentials.",
         )
-    except Exception as exc:
+    except Exception:
         return GA4ConnectionStatus(
             connected=False,
             source="test",
             last_test_at=now,
-            message=f"Erreur : {str(exc)}",
+            message="Échec de la connexion GA4. Vérifiez la configuration et les accès.",
         )
 
 
@@ -204,6 +204,9 @@ async def list_tracked_sites(
             status=s.status,
             health_score=s.health_score,
             is_active=s.is_active,
+            # Le formulaire d'édition doit connaître le rattachement actuel.
+            client_id=s.client_id,
+            google_account_id=s.google_account_id,
             last_synced_at=s.last_synced_at,
             created_at=s.created_at,
         )
@@ -255,12 +258,12 @@ async def sync_site(
             message=f"Synchronisation réussie. Score de santé : {site.health_score}%.",
             synced_at=now,
         )
-    except Exception as exc:
+    except Exception:
         site.status = SiteStatus.error
         return SyncResult(
             site_id=site.id,
             site_name=site.name,
             success=False,
-            message=f"Erreur de synchronisation : {str(exc)}",
+            message="Échec de la synchronisation GA4. Vérifiez la configuration et les accès.",
             synced_at=now,
         )

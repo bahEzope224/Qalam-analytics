@@ -8,7 +8,9 @@ Documentation GA4 Data API :
 https://developers.google.com/analytics/devguides/reporting/data/v1
 """
 
+import asyncio
 import logging
+from functools import partial
 from datetime import datetime, timezone
 from typing import Any
 
@@ -21,11 +23,13 @@ from google.analytics.data_v1beta.types import (
     RunReportResponse,
     RunRealtimeReportRequest,
 )
+from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
 from google.oauth2 import service_account
 from google.oauth2.credentials import Credentials as OAuthCredentials
 
 from app.core.config import settings
+from app.services.google_oauth import GoogleConnectionError
 
 logger = logging.getLogger(__name__)
 
@@ -136,91 +140,77 @@ class GA4Client:
                 decrypted = decrypt_value(setting.value)
                 credentials_info = json.loads(decrypted)
             except Exception as e:
-                logger.error(f"Impossible de décoder les credentials GA4 depuis la BDD : {e}")
+                logger.error("Impossible de décoder les credentials GA4 : %s", type(e).__name__)
 
         return cls(property_id=property_id, credentials_info=credentials_info)
 
     @classmethod
     async def create_for_site(cls, site: Any, db: Any) -> "GA4Client":
-        """
-        Instancie le client GA4 adapté pour un site spécifique :
-        1. Vérifie si le site possède un compte Google OAuth explicitement associé (`site.google_account_id`).
-        2. Sinon, vérifie si le Client propriétaire possède un compte Google OAuth actif (`site.client_id`).
-        3. Si un compte OAuth est trouvé, déchiffre les tokens, construit les credentials et rafraîchit si expiré.
-        4. En fallback, utilise le Service Account global (`create`).
-        """
+        """Résolution OAuth fermée en cas d'échec ; compte de service pour sites historiques seuls."""
         from sqlalchemy import select
         from app.models.google_account import GoogleAccount
         from app.core.crypto import decrypt_value, encrypt_value
 
-        google_account: GoogleAccount | None = None
-
-        # 1. Vérification du compte Google lié au site
-        if getattr(site, "google_account_id", None):
-            res = await db.execute(
-                select(GoogleAccount).where(
-                    GoogleAccount.id == site.google_account_id,
-                    GoogleAccount.is_active == True,
-                )
-            )
-            google_account = res.scalar_one_or_none()
-
-        # 2. Vérification du compte Google lié au client propriétaire
-        if not google_account and getattr(site, "client_id", None):
-            res = await db.execute(
-                select(GoogleAccount).where(
-                    GoogleAccount.client_id == site.client_id,
-                    GoogleAccount.is_active == True,
-                )
-            )
-            google_account = res.scalars().first()
-
-        # 3. Utilisation des credentials OAuth si trouvés
-        if google_account:
+        account_id = getattr(site, "google_account_id", None)
+        client_id = getattr(site, "client_id", None)
+        if account_id and not client_id:
+            raise GoogleConnectionError("reconnect_required")
+        if not account_id and not client_id:
+            return await cls.create(property_id=site.ga4_property_id, db=db)
+        query = select(GoogleAccount)
+        if account_id:
+            query = query.where(GoogleAccount.id == account_id)
+            if client_id:
+                query = query.where(GoogleAccount.client_id == client_id)
+        else:
+            query = query.where(GoogleAccount.client_id == client_id).order_by(
+                GoogleAccount.is_active.desc(), GoogleAccount.id,
+            ).limit(1)
+        # Sérialise refresh et désactivation avec la suppression/révocation admin.
+        query = query.with_for_update().execution_options(populate_existing=True)
+        account = (await db.execute(query)).scalar_one_or_none()
+        if account is None or not account.is_active:
+            raise GoogleConnectionError("reconnect_required")
+        try:
+            access_token = decrypt_value(account.access_token_encrypted)
+            refresh_token = decrypt_value(account.refresh_token_encrypted)
+        except Exception:
+            account.is_active = False
+            account.last_error = "credentials_unreadable"
+            await db.commit()
+            raise GoogleConnectionError("reconnect_required") from None
+        expiry = account.token_expires_at or datetime(1970, 1, 1, tzinfo=timezone.utc)
+        # google-auth attend une date UTC naïve ; PostgreSQL stocke une date UTC zonée.
+        expiry = expiry.astimezone(timezone.utc).replace(tzinfo=None) if expiry.tzinfo else expiry
+        credentials = OAuthCredentials(
+            token=access_token, refresh_token=refresh_token or None,
+            token_uri="https://oauth2.googleapis.com/token",
+            client_id=settings.GOOGLE_CLIENT_ID, client_secret=settings.GOOGLE_CLIENT_SECRET,
+            scopes=account.scopes.split(",") if account.scopes else settings.GOOGLE_OAUTH_SCOPES,
+            expiry=expiry,
+        )
+        if not credentials.valid:
             try:
-                access_token = decrypt_value(google_account.access_token_encrypted)
-                refresh_token = decrypt_value(google_account.refresh_token_encrypted)
-
-                scopes = (
-                    google_account.scopes.split(",")
-                    if google_account.scopes
-                    else settings.GOOGLE_OAUTH_SCOPES
-                )
-
-                oauth_creds = OAuthCredentials(
-                    token=access_token,
-                    refresh_token=refresh_token,
-                    token_uri="https://oauth2.googleapis.com/token",
-                    client_id=settings.GOOGLE_CLIENT_ID,
-                    client_secret=settings.GOOGLE_CLIENT_SECRET,
-                    scopes=scopes,
-                )
-
-                # Rafraîchissement automatique si expiré
-                if oauth_creds.expired or not oauth_creds.valid:
-                    try:
-                        oauth_creds.refresh(Request())
-                        google_account.access_token_encrypted = encrypt_value(oauth_creds.token)
-                        google_account.last_refreshed_at = datetime.now(timezone.utc)
-                        await db.commit()
-                    except Exception as refresh_err:
-                        logger.warning(
-                            "Impossible de rafraîchir le token OAuth du compte Google %s: %s",
-                            google_account.id,
-                            refresh_err,
-                        )
-
-                return cls(property_id=site.ga4_property_id, credentials=oauth_creds)
+                if not refresh_token:
+                    raise RefreshError("missing_refresh_token")
+                await asyncio.to_thread(credentials.refresh, partial(Request(), timeout=10.0))
+                if not credentials.valid or credentials.expiry is None:
+                    raise RefreshError("invalid_refresh_response")
             except Exception as exc:
-                logger.error(
-                    "Erreur lors du chargement des credentials OAuth pour le site %s (client_id=%s): %s",
-                    site.name,
-                    site.client_id,
-                    exc,
-                )
+                permanent = isinstance(exc, RefreshError) and not exc.retryable
+                account.is_active = not permanent
+                account.last_error = "reconnect_required" if permanent else "refresh_unavailable"
+                await db.commit()
+                logger.warning("Refresh OAuth compte ID=%s : %s", account.id, type(exc).__name__)
+                raise GoogleConnectionError(account.last_error, temporary=not permanent) from None
+            account.access_token_encrypted = encrypt_value(credentials.token)
+            account.refresh_token_encrypted = encrypt_value(credentials.refresh_token)
+            account.token_expires_at = credentials.expiry.replace(tzinfo=timezone.utc)
+            account.last_refreshed_at = datetime.now(timezone.utc)
+            account.last_error = None
+            await db.commit()
+        return cls(property_id=site.ga4_property_id, credentials=credentials)
 
-        # 4. Fallback sur le compte de service global
-        return await cls.create(property_id=site.ga4_property_id, db=db)
 
     # -----------------------------------------------------------------------
     # Méthode générique – run_report
@@ -455,7 +445,7 @@ class GA4Client:
             )
             return True
         except Exception as exc:
-            logger.warning("GA4 connection test failed: %s", exc)
+            logger.warning("GA4 connection test failed: %s", type(exc).__name__)
             return False
 
 

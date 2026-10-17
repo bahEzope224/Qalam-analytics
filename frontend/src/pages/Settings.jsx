@@ -16,11 +16,12 @@ import Topbar from '../components/layout/Topbar';
 import StatusBadge from '../components/badges/StatusBadge';
 import DataTable from '../components/tables/DataTable';
 import { useApi } from '../hooks/useApi';
-import { fetchGA4Settings, saveGA4Settings, fetchSettingsSites, deleteSite, updateSite } from '../services/api';
+import { fetchGA4Settings, saveGA4Settings, fetchSettingsSites, deleteSite, updateSite, fetchClients } from '../services/api';
 
 export default function Settings() {
   const { data: ga4Data, loading: ga4Loading, refetch: refetchGA4 } = useApi(fetchGA4Settings, []);
   const { data: sitesData, loading: sitesLoading, refetch: refetchSites } = useApi(fetchSettingsSites, []);
+  const { data: clientsData } = useApi(fetchClients, []);
 
   const [credJson, setCredJson] = useState('');
   const [saving, setSaving]     = useState(false);
@@ -34,15 +35,8 @@ export default function Settings() {
     { key: 'name',            label: 'Site' },
     { key: 'ga4_property_id', label: 'Propriété GA4' },
     { key: 'last_synced_at',  label: 'Dernière sync', render: v => v ? new Date(v).toLocaleString('fr-FR') : '—' },
-    { key: 'status',          label: 'Statut',        render: v => {
-        let statusColor = 'ok';
-        let statusLabel = 'Sain';
-        if (v === 'offline') { statusColor = 'error'; statusLabel = 'Hors ligne'; }
-        else if (v === 'warning') { statusColor = 'warn'; statusLabel = 'À réviser'; }
-        else if (v === 'error') { statusColor = 'error'; statusLabel = 'Erreur'; }
-        
-        return <StatusBadge status={statusColor} label={statusLabel} />;
-      }
+    // Même traduction des statuts API que dans les cartes et la liste des sites.
+    { key: 'status',          label: 'Statut',        render: v => <StatusBadge status={v} />
     },
     { key: 'actions',         label: 'Actions',       render: (_, row) => (
         <div style={{ display: 'flex', gap: '8px' }}>
@@ -90,6 +84,8 @@ export default function Settings() {
         name: editingSite.name,
         url: editingSite.url,
         ga4_property_id: editingSite.ga4_property_id,
+        // null détache le site ; un identifiant le rattache ou le réattribue.
+        client_id: editingSite.client_id ? Number(editingSite.client_id) : null,
       });
       setEditModalOpen(false);
       refetchSites();
@@ -301,6 +297,19 @@ export default function Settings() {
                     background: 'var(--color-bg-body)', color: 'var(--color-text-primary)',
                   }}
                 />
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
+                <label htmlFor="edit-site-client" style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)' }}>Client</label>
+                <select
+                  id="edit-site-client"
+                  value={editingSite.client_id ?? ''}
+                  onChange={e => setEditingSite({ ...editingSite, client_id: e.target.value })}
+                  style={{ padding: 'var(--space-2)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--color-border)', background: 'var(--color-bg-body)', color: 'var(--color-text-primary)' }}
+                >
+                  <option value="">Sans client</option>
+                  {(clientsData ?? []).map(client => <option key={client.id} value={client.id}>{client.name}</option>)}
+                </select>
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>

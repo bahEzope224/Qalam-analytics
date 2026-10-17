@@ -1,7 +1,7 @@
 /**
- * Overview.jsx — Vue d'ensemble : grille des 7 sites Qalam.
+ * Overview.jsx — Liste des sites gérés avec leurs métriques.
  *
- * Endpoint : GET /api/sites/overview?period={7|30|90}
+ * Endpoint : GET /api/sites/?period={7|30|90}
  */
 
 import React, { useState } from 'react';
@@ -11,16 +11,19 @@ import DataTable from '../components/tables/DataTable';
 import StatusBadge from '../components/badges/StatusBadge';
 import WWWGlobeIcon from '../components/icons/WWWGlobeIcon';
 import { useApi } from '../hooks/useApi';
-import { fetchSitesList, addSite } from '../services/api';
+import { fetchSitesList, addSite, fetchClients } from '../services/api';
 
 export default function Overview() {
   const [period, setPeriod] = useState(30);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [newSite, setNewSite] = useState({ name: '', url: 'https://', ga4_property_id: '' });
+  const [newSite, setNewSite] = useState({ name: '', url: 'https://', ga4_property_id: '', client_id: '' });
+  const [clients, setClients] = useState([]);
+  const [clientsError, setClientsError] = useState('');
   const [isAdding, setIsAdding] = useState(false);
   const navigate = useNavigate();
 
-  const { data: sites, loading, error, refresh } = useApi(
+  // Le hook expose refetch ; refresh provoquait une fausse erreur après un POST réussi.
+  const { data: sites, loading, error, refetch } = useApi(
     () => fetchSitesList(period),
     [period]
   );
@@ -45,7 +48,20 @@ export default function Overview() {
     { 
       key: 'status', 
       label: 'Statut', 
-      render: v => <StatusBadge status={v === 'offline' ? 'error' : (v === 'warning' ? 'warning' : 'ok')} label={v === 'offline' ? 'Hors ligne' : (v === 'warning' ? 'À réviser' : 'Sain')} />
+      // Le badge centralise les libellés et couleurs des quatre statuts API.
+      render: v => <StatusBadge status={v} />
+    },
+    {
+      key: 'ga4_error',
+      label: 'Connexion GA4',
+      render: (code, row) => {
+        if (row.status === 'offline') return 'Hors ligne';
+        if (!code) return 'Connectée';
+        if (code === 'refresh_unavailable') return 'Google temporairement indisponible';
+        return row.client_id
+          ? <a href={`/clients/${row.client_id}`}>Connexion Google requise</a>
+          : 'Connexion GA4 indisponible';
+      },
     },
     { 
       key: 'total_visits', 
@@ -53,12 +69,14 @@ export default function Overview() {
       render: v => v != null ? v.toLocaleString('fr-FR') : '--'
     },
     { 
-      key: 'bounce_rate', 
+      // L'API fournit déjà un pourcentage, sans conversion depuis un ratio.
+      key: 'bounce_rate_pct',
       label: 'Taux de rebond',
-      render: v => v != null ? `${(v * 100).toFixed(1)}%` : '--'
+      render: v => v != null ? `${v.toFixed(1)}%` : '--'
     },
     { 
-      key: 'avg_session_duration', 
+      // La durée est reçue en secondes dans SiteSchema.
+      key: 'avg_session_duration_seconds',
       label: 'Session moyenne',
       render: v => {
         if (v == null) return '--';
@@ -86,17 +104,25 @@ export default function Overview() {
     e.preventDefault();
     setIsAdding(true);
     try {
-      const { addSite } = await import('../services/api');
-      await addSite(newSite);
+      // Une chaîne vide représente explicitement un site encore sans client.
+      await addSite({ ...newSite, client_id: newSite.client_id ? Number(newSite.client_id) : null });
       setIsAddModalOpen(false);
-      setNewSite({ name: '', url: 'https://', ga4_property_id: '' });
-      refresh();
+      setNewSite({ name: '', url: 'https://', ga4_property_id: '', client_id: '' });
+      // Les erreurs du rechargement sont affichées par useApi dans le tableau.
+      refetch();
     } catch (err) {
       alert(`Erreur lors de l'ajout : ${err.message}`);
     } finally {
       setIsAdding(false);
     }
   };
+
+  function handleOpenAddModal() {
+    setIsAddModalOpen(true);
+    setClientsError('');
+    // Chargement à l'ouverture seulement : la liste principale reste indépendante.
+    fetchClients().then(setClients).catch(err => setClientsError(err.message));
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
@@ -125,11 +151,11 @@ export default function Overview() {
               Sites gérés
             </h2>
             <p style={{ color: 'var(--color-text-secondary)', fontSize: 'var(--text-sm)', margin: 0 }}>
-              {sites?.length ?? 7} sites · période : {period} derniers jours
+              {sites?.length ?? 0} sites · période : {period} derniers jours
             </p>
           </div>
           <button
-            onClick={() => setIsAddModalOpen(true)}
+            onClick={handleOpenAddModal}
             style={{
               background: 'var(--color-primary)',
               color: 'white',
@@ -218,6 +244,20 @@ export default function Overview() {
                     background: 'var(--color-bg-body)', color: 'var(--color-text-primary)',
                   }}
                 />
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
+                <label htmlFor="new-site-client" style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)' }}>Client</label>
+                <select
+                  id="new-site-client"
+                  value={newSite.client_id}
+                  onChange={e => setNewSite({ ...newSite, client_id: e.target.value })}
+                  style={{ padding: 'var(--space-2)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--color-border)', background: 'var(--color-bg-body)', color: 'var(--color-text-primary)' }}
+                >
+                  <option value="">Sans client</option>
+                  {(Array.isArray(clients) ? clients : []).map(client => <option key={client.id} value={client.id}>{client.name}</option>)}
+                </select>
+                {clientsError && <span role="alert" style={{ color: 'var(--color-status-error)', fontSize: 'var(--text-xs)' }}>Clients indisponibles : {clientsError}</span>}
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>

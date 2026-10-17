@@ -2,7 +2,7 @@
  * StatusBadge.jsx — Pastille colorée indiquant l'état d'un site ou d'un service.
  *
  * Props :
- *   status  {'ok' | 'warn' | 'error'}
+ *   status  {'healthy' | 'warning' | 'offline' | 'error' | 'ok' | 'warn'}
  *   label   {string|null}  — texte personnalisé (sinon utilise le label par défaut)
  *   size    {'sm' | 'md'}
  */
@@ -16,7 +16,7 @@ const STATUS_CONFIG = {
     bg:    'var(--color-status-ok-bg)',
   },
   warn: {
-    label: 'Attention',
+    label: 'À réviser',
     color: 'var(--color-status-warn)',
     bg:    'var(--color-status-warn-bg)',
   },
@@ -25,10 +25,24 @@ const STATUS_CONFIG = {
     color: 'var(--color-status-error)',
     bg:    'var(--color-status-error-bg)',
   },
+  offline: {
+    label: 'Hors ligne',
+    color: 'var(--color-status-error)',
+    bg:    'var(--color-status-error-bg)',
+  },
+  unknown: {
+    label: 'Inconnu',
+    color: 'var(--color-text-secondary)',
+    bg:    'var(--color-bg-page)',
+  },
 };
 
-export default function StatusBadge({ status = 'ok', label = null, size = 'md' }) {
-  const config = STATUS_CONFIG[status] ?? STATUS_CONFIG.ok;
+// Accepter les statuts API et conserver les alias utilisés pour la connexion GA4.
+const STATUS_ALIASES = { healthy: 'ok', warning: 'warn' };
+
+export default function StatusBadge({ status, label = null, size = 'md' }) {
+  // Un statut absent ou inconnu ne doit jamais être présenté comme sain.
+  const config = STATUS_CONFIG[STATUS_ALIASES[status] ?? status] ?? STATUS_CONFIG.unknown;
   const text   = label ?? config.label;
 
   const fontSize = size === 'sm' ? 'var(--text-xs)' : 'var(--text-xs)';

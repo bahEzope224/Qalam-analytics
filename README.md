@@ -112,13 +112,16 @@ npm run dev
 
 ```bash
 # Copier et configurer les variables d'environnement
+cp .env.example .env
 cp backend/.env.example backend/.env
+# Modifier au minimum POSTGRES_PASSWORD et SECRET_KEY avant un usage réel.
 
 # Lancer toute la stack
 docker compose up --build
 
-# Appliquer les migrations (première fois)
-docker compose exec backend alembic upgrade head
+# Les migrations sont appliquées automatiquement par le service `migrate`.
+# Déclenchement manuel d'une ingestion (après avoir configuré GA4 et ajouté un site)
+docker compose exec worker celery -A app.worker call app.tasks.ingestion.fetch_all_sites_metrics
 ```
 
 | Service | URL |
@@ -127,6 +130,7 @@ docker compose exec backend alembic upgrade head
 | API | http://localhost:8000 |
 | Docs API | http://localhost:8000/docs |
 | PostgreSQL | localhost:5432 |
+| Redis | localhost:6379 |
 
 ---
 
@@ -148,6 +152,7 @@ docker compose exec backend alembic upgrade head
 | `DATABASE_URL` | URL PostgreSQL async | `postgresql+asyncpg://user:pass@localhost/db` |
 | `GA4_CREDENTIALS_PATH` | Chemin vers le JSON GA4 *(optionnel)* | `credentials/sa.json` |
 | `ALLOWED_ORIGINS` | Origines CORS autorisées (JSON) | `["http://localhost:5174"]` |
+| `VITE_API_BASE_URL` | URL de l'API intégrée au bundle frontend | `http://localhost:8000` |
 | `REDIS_URL` | URL Redis pour le cache | `redis://localhost:6379/0` |
 | `ENV` | Environnement | `development` \| `production` |
 
@@ -170,6 +175,11 @@ Déclenché sur chaque tag `vX.Y.Z` ou manuellement :
 ```
 Build image Docker → Push Docker Hub → Deploy SSH → alembic upgrade head
 ```
+
+Le frontend, le worker Celery et Beat utilisent les contrats d'URL et les variables
+de connexion de la stack Compose. Le service `migrate` doit terminer avec succès
+avant l'API, le worker et Beat. Une ingestion peut être déclenchée manuellement
+avec `docker compose exec worker celery -A app.worker call app.tasks.ingestion.fetch_all_sites_metrics`.
 
 #### Secrets GitHub requis
 
